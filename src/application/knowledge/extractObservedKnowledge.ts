@@ -121,7 +121,7 @@ export const extractObservedModuleIdentity = (
     architecture: target.architecture ?? "unknown",
     declared_image_base: imageBase,
     size_of_image: sizeOfImage,
-    ...(sections === undefined ? {} : { sections }),
+    ...(sections === undefined ? {} : { sections: [...sections] }),
   };
 };
 

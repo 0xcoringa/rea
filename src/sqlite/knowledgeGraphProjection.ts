@@ -17,12 +17,25 @@ import type {
 import type { PortableAnnotation } from "../domain/knowledge/portableAnnotation.js";
 import type { ResidualUnknown } from "../domain/residualUnknown.js";
 
+/** Read the monotonic graph snapshot revision persisted in `project_meta`. */
+export const readGraphRevision = (db: DatabaseSync): number => {
+  const row = db
+    .prepare("SELECT graph_revision FROM project_meta WHERE id = 1")
+    .get() as { readonly graph_revision?: unknown } | undefined;
+  return typeof row?.graph_revision === "number" ? row.graph_revision : 0;
+};
+
 /** Upsert nodes and edges inside the caller's active SQLite transaction. */
 export const writeGraphProjectionInTx = (
   db: DatabaseSync,
   nodes: readonly KnowledgeGraphNode[],
   edges: readonly KnowledgeGraphEdge[],
 ): void => {
+  if (nodes.length > 0 || edges.length > 0) {
+    db.prepare(
+      "UPDATE project_meta SET graph_revision = graph_revision + 1 WHERE id = 1",
+    ).run();
+  }
   const upsertNode = db.prepare(`
     INSERT INTO graph_nodes (
       node_id, node_type, module_sha256, rva_or_offset, label, epistemic_tier, canonical_json
@@ -345,7 +358,7 @@ export const rebuildGraphProjectionFromCanonical = (db: DatabaseSync): void => {
     .prepare(
       "SELECT session_id, module_sha256, canonical_json FROM evidence_records",
     )
-    .all() as readonly {
+    .all() as unknown as readonly {
     readonly session_id: string;
     readonly module_sha256: string | null;
     readonly canonical_json: string;
@@ -360,7 +373,7 @@ export const rebuildGraphProjectionFromCanonical = (db: DatabaseSync): void => {
 
   const unknownRows = db
     .prepare("SELECT canonical_json FROM unknown_heads")
-    .all() as readonly { readonly canonical_json: string }[];
+    .all() as unknown as readonly { readonly canonical_json: string }[];
   for (const row of unknownRows)
     projectUnknownToGraph(
       db,
@@ -369,13 +382,13 @@ export const rebuildGraphProjectionFromCanonical = (db: DatabaseSync): void => {
 
   const hypothesisRows = db
     .prepare("SELECT canonical_json FROM hypotheses")
-    .all() as readonly { readonly canonical_json: string }[];
+    .all() as unknown as readonly { readonly canonical_json: string }[];
   for (const row of hypothesisRows)
     projectHypothesisToGraph(db, JSON.parse(row.canonical_json) as Hypothesis);
 
   const annotationRows = db
     .prepare("SELECT canonical_json FROM portable_annotations")
-    .all() as readonly { readonly canonical_json: string }[];
+    .all() as unknown as readonly { readonly canonical_json: string }[];
   for (const row of annotationRows)
     projectAnnotationToGraph(
       db,

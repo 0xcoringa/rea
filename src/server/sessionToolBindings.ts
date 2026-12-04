@@ -619,6 +619,14 @@ export const bindSessionRecordTools = ({
   verify_unknown_resolution: {
     admission: "sdk",
     admitted: true,
-    value: async (input) => session.verifyUnknownResolution(input.unknown_id),
+    value: async (input) =>
+      session.verifyUnknownResolution(input.unknown_id, {
+        ...(input.predicate === undefined
+          ? {}
+          : { predicate: input.predicate }),
+        ...(input.analyst_attestation === undefined
+          ? {}
+          : { analystAttestation: input.analyst_attestation }),
+      }),
   },
 });

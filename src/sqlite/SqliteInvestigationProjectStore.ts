@@ -1,5 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
-import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  AnalysisError,
+  type AnalysisErrorOptions,
+} from "../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
   AnalysisOutputError,
@@ -74,6 +77,7 @@ import {
   getStaticProjectionCacheFromDb,
   getUnknownBindingFromDb,
   importEvidenceBundleInTx,
+  listKnownModuleSha256sFromDb,
   listModuleInstancesFromDb,
   putStaticProjectionCacheInDb,
   queryGraphFromDb,
@@ -98,7 +102,7 @@ export interface OpenSqliteProjectOptions {
 const sqliteDialect = (operation: string) => ({
   providerId: "sqlite",
   operation,
-  unclassified: (cause: unknown, details: Record<string, unknown>) =>
+  unclassified: (cause: unknown, details: AnalysisErrorOptions) =>
     new ProviderAdapterError("sqlite", operation, {
       ...details,
       cause,
@@ -269,6 +273,12 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
     );
   }
 
+  listKnownModuleSha256s(): Result<ReadonlySet<string>, AnalysisError> {
+    return this.#guardOpen("list_known_module_sha256s", () =>
+      listKnownModuleSha256sFromDb(this.db),
+    );
+  }
+
   recordModuleInstance(instance: ModuleInstance): Result<void, AnalysisError> {
     return this.#guardOpen("record_module_instance", () =>
       this.#inTransaction(() => recordModuleInstanceInTx(this.db, instance)),
@@ -376,7 +386,9 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
         .prepare(
           "SELECT canonical_json FROM hypothesis_revisions WHERE hypothesis_id = ? ORDER BY revision ASC",
         )
-        .all(hypothesisId) as readonly { readonly canonical_json: string }[];
+        .all(hypothesisId) as unknown as readonly {
+        readonly canonical_json: string;
+      }[];
       return rows.map(
         (r) => JSON.parse(r.canonical_json) as HypothesisRevision,
       );
@@ -418,7 +430,9 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
         .prepare(
           "SELECT canonical_json FROM portable_annotation_revisions WHERE annotation_id = ? ORDER BY revision ASC",
         )
-        .all(annotationId) as readonly { readonly canonical_json: string }[];
+        .all(annotationId) as unknown as readonly {
+        readonly canonical_json: string;
+      }[];
       return rows.map(
         (r) => JSON.parse(r.canonical_json) as PortableAnnotationRevision,
       );
@@ -500,7 +514,7 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
       return exportProjectArchiveFromDb(this.db, {
         meta: meta.value,
         sessions: sessions.value,
-        instances: instances.value,
+        instances: [...instances.value],
         exportedAtUtc,
       });
     });

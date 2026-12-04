@@ -19,7 +19,16 @@ export type ProcessIdentityReader = (
 const defaultIdentityReader =
   (host: ProcessOwnershipHost): ProcessIdentityReader =>
   (processes) =>
-    readNativeProcessIdentityMap(processes, host);
+    readNativeProcessIdentityMap(
+      processes.map((p) => ({
+        pid: p.pid,
+        parentPid: 0,
+        processGroupId: 0,
+        state: "running",
+        command: "",
+      })),
+      host,
+    );
 
 /**
  * Capture the current process's OS-backed start identity token when readable,

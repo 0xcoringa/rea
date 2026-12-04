@@ -17,7 +17,10 @@ import {
   managedStaticProviderDeclaration,
 } from "./auxiliaryAnalysisProviders.js";
 import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
-import { composeKnowledgeBinarySession } from "../application/binary/BinarySessionComposition.js";
+import {
+  composeBinarySession,
+  composeKnowledgeBinarySession,
+} from "../application/binary/BinarySessionComposition.js";
 import { LINUX_HOPPER_LAUNCHER_VERIFICATION } from "../application/LinuxHopper.js";
 import { LazyAnalysisProvider } from "../application/binary/LazyAnalysisProvider.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";

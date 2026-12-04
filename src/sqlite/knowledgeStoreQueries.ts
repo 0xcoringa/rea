@@ -39,6 +39,7 @@ import {
 import {
   projectAnnotationToGraph,
   projectHypothesisToGraph,
+  readGraphRevision,
 } from "./knowledgeGraphProjection.js";
 
 export const toSessionRow = (row: Record<string, unknown>): SessionRecord =>
@@ -293,12 +294,12 @@ export const queryGraphFromDb = (
   const allNodes = (
     db
       .prepare("SELECT canonical_json FROM graph_nodes ORDER BY node_id ASC")
-      .all() as readonly { readonly canonical_json: string }[]
+      .all() as unknown as readonly { readonly canonical_json: string }[]
   ).map((r) => JSON.parse(r.canonical_json) as KnowledgeGraphNode);
   const allEdges = (
     db
       .prepare("SELECT canonical_json FROM graph_edges ORDER BY edge_id ASC")
-      .all() as readonly { readonly canonical_json: string }[]
+      .all() as unknown as readonly { readonly canonical_json: string }[]
   ).map((r) => JSON.parse(r.canonical_json) as KnowledgeGraphEdge);
 
   const tierFiltered =
@@ -323,14 +324,34 @@ export const queryGraphFromDb = (
       nodeIds.has(e.target_node_id) &&
       (query.edge_type === undefined || e.edge_type === query.edge_type),
   );
-  const offset = query.offset ?? 0;
-  const limit = query.limit ?? filteredNodes.length;
+  const entityKind = query.entity_kind ?? "both";
+  const nodeOffset = query.node_offset ?? query.offset ?? 0;
+  const nodeLimit = query.node_limit ?? query.limit ?? filteredNodes.length;
+  const edgeOffset = query.edge_offset ?? 0;
+  const edgeLimit = query.edge_limit ?? filteredEdges.length;
+
   return {
-    nodes: filteredNodes.slice(offset, offset + limit),
-    edges: filteredEdges,
+    nodes:
+      entityKind === "edges"
+        ? []
+        : filteredNodes.slice(nodeOffset, nodeOffset + nodeLimit),
+    edges:
+      entityKind === "nodes"
+        ? []
+        : filteredEdges.slice(edgeOffset, edgeOffset + edgeLimit),
     total_nodes: filteredNodes.length,
     total_edges: filteredEdges.length,
+    graph_revision: readGraphRevision(db),
   };
+};
+
+export const listKnownModuleSha256sFromDb = (
+  db: DatabaseSync,
+): ReadonlySet<string> => {
+  const rows = db
+    .prepare("SELECT module_sha256 FROM modules")
+    .all() as unknown as readonly { readonly module_sha256: string }[];
+  return new Set(rows.map((r) => r.module_sha256));
 };
 
 export const getStaticProjectionCacheFromDb = (

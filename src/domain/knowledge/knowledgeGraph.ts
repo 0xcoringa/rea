@@ -82,8 +82,13 @@ export interface KnowledgeGraphQuery {
   readonly node_type?: GraphNodeType;
   readonly edge_type?: GraphEdgeType;
   readonly minimum_epistemic_tier?: EpistemicTier;
+  readonly entity_kind?: "nodes" | "edges" | "both";
   readonly offset?: number;
   readonly limit?: number;
+  readonly node_offset?: number;
+  readonly edge_offset?: number;
+  readonly node_limit?: number;
+  readonly edge_limit?: number;
 }
 
 export interface KnowledgeGraphPage {
@@ -91,7 +96,27 @@ export interface KnowledgeGraphPage {
   readonly edges: readonly KnowledgeGraphEdge[];
   readonly total_nodes: number;
   readonly total_edges: number;
+  readonly graph_revision?: number;
 }
+
+/** Deterministic query fingerprint binding project identity and all result-affecting filters. */
+export const computeGraphQueryFingerprint = (
+  projectId: string,
+  query: KnowledgeGraphQuery = {},
+  detail: "summary" | "complete" = "summary",
+): string =>
+  digestCanonicalValue(
+    {
+      project_id: projectId,
+      module_sha256: query.module_sha256 ?? null,
+      node_type: query.node_type ?? null,
+      edge_type: query.edge_type ?? null,
+      minimum_epistemic_tier: query.minimum_epistemic_tier ?? null,
+      entity_kind: query.entity_kind ?? "both",
+      detail,
+    },
+    "KnowledgeGraphQueryFingerprint",
+  );
 
 /** Deterministic node ID derived from its canonical kind and coordinate key. */
 export const createKnowledgeGraphNodeId = (

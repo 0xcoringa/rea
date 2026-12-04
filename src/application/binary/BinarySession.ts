@@ -130,6 +130,11 @@ import {
 } from "../knowledge/SessionKnowledgeBridge.js";
 import type { KnowledgeGraphQuery } from "../../domain/knowledge/knowledgeGraph.js";
 import type { PortableAnnotationKind } from "../../domain/knowledge/portableAnnotation.js";
+import type { ReaInvestigationProjectArchive } from "../../domain/knowledge/projectArchive.js";
+import type { UnknownPredicateInput } from "../../domain/knowledge/semanticUnknownBinding.js";
+import { verifySemanticUnknownResolution } from "../knowledge/SemanticUnknownVerifier.js";
+import type { GraphQueryCursor } from "../knowledge/KnowledgeGraphQueryService.js";
+import type { AnnotateModuleLocationInput } from "../knowledge/PortableAnnotationService.js";
 
 interface SessionRun {
   readonly client: AnalysisClient;
@@ -304,6 +309,54 @@ export class BinarySession
 
   exportKnowledgeArchive(exportedAtUtc?: string) {
     return this.#knowledgeBridge.exportProjectArchive(exportedAtUtc);
+  }
+
+  importKnowledgeArchive(archive: ReaInvestigationProjectArchive) {
+    return this.#knowledgeBridge.importProjectArchive(archive);
+  }
+
+  annotateKnowledgeLocation(
+    input: Omit<AnnotateModuleLocationInput, "session_id">,
+  ) {
+    return this.#knowledgeBridge.annotateLocation(input);
+  }
+
+  queryKnowledgeGraphBudgeted(
+    query: KnowledgeGraphQuery = {},
+    options: {
+      readonly detail?: "summary" | "complete";
+      readonly budgetBytes?: number;
+      readonly cursor?: GraphQueryCursor;
+    } = {},
+  ) {
+    return this.#knowledgeBridge.queryGraphBudgeted(query, options);
+  }
+
+  override verifyUnknownResolution(
+    unknownId: string,
+    options?: {
+      readonly predicate?: UnknownPredicateInput;
+      readonly analystAttestation?: {
+        readonly rationale: string;
+        readonly evidence_ids: readonly string[];
+      };
+    },
+  ) {
+    return verifySemanticUnknownResolution({
+      unknownId,
+      ...(options?.predicate === undefined
+        ? {}
+        : { predicate: options.predicate }),
+      ...(options?.analystAttestation === undefined
+        ? {}
+        : { analystAttestation: options.analystAttestation }),
+      getUnknownHead: (id) =>
+        this.listUnknowns().find((u) => u.unknown_id === id),
+      getEvidence: (id) => this.evidenceById(id),
+      ...(this.#knowledgeBridge.storeForAnalysis === undefined
+        ? {}
+        : { store: this.#knowledgeBridge.storeForAnalysis }),
+    });
   }
 
   /** Create an isolated session over this session's auxiliary providers. */
@@ -1661,6 +1714,22 @@ export class BinarySession
     if (!prepared.ok) return prepared;
     const { active, capability, profile, cacheable, cached } = prepared.value;
     if (cached !== undefined) return ok(cached);
+    if (
+      this.#knowledgeBridge.isOpen &&
+      profile !== undefined &&
+      capability.cachePolicy !== "live"
+    ) {
+      const staticKey = this.#knowledgeBridge.buildStaticCacheKey({
+        target: active.target,
+        provider: capability.provider,
+        profile,
+        operation: name,
+        parameters: arguments_,
+      });
+      const staticHit = this.#knowledgeBridge.lookupStaticCache(staticKey);
+      if (!staticHit.ok) return staticHit;
+      if (staticHit.value !== undefined) return ok(staticHit.value.execution);
+    }
     // A failed reply cannot prove that a dispatched metadata write rolled back.
     // Stop replay before dispatch, including reads overlapping the write.
     if (capability.effects.mutatesArtifact) this.invalidateSnapshot();
@@ -2022,12 +2091,28 @@ export class BinarySession
     }
     const authenticated = this.evidenceForAnalysis(evidence.evidence_id);
     if (this.#knowledgeBridge.isOpen) {
+      const retainedEvidence = authenticated ?? evidence;
       const persisted = this.#knowledgeBridge.recordRetainedObservation({
-        evidence: authenticated ?? evidence,
+        evidence: retainedEvidence,
         target: active.target,
         execution,
       });
       if (!persisted.ok) return persisted;
+      if (execution.cachePolicy !== "live") {
+        const staticKey = this.#knowledgeBridge.buildStaticCacheKey({
+          target: active.target,
+          provider: capability.provider,
+          profile,
+          operation,
+          parameters,
+        });
+        const cacheSaved = this.#knowledgeBridge.recordStaticCache(
+          staticKey,
+          retainedEvidence,
+          execution,
+        );
+        if (!cacheSaved.ok) return cacheSaved;
+      }
     }
     const identified = carrySessionExecutionProvenance(execution, {
       ...execution,

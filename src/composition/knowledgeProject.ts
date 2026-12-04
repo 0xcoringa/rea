@@ -1,3 +1,4 @@
+import { KnowledgeClientSessionManager } from "../application/knowledge/KnowledgeClientSessionManager.js";
 import type { KnowledgeProjectStoreFactory } from "../application/knowledge/SessionKnowledgeBridge.js";
 import { SqliteInvestigationProjectStore } from "../sqlite/SqliteInvestigationProjectStore.js";
 
@@ -8,3 +9,8 @@ import { SqliteInvestigationProjectStore } from "../sqlite/SqliteInvestigationPr
 export const createSqliteProjectStoreFactory =
   (): KnowledgeProjectStoreFactory => (options) =>
     SqliteInvestigationProjectStore.open(options);
+
+export const createKnowledgeClientSessionManager = (
+  adapter: "cli" | "mcp" = "mcp",
+): KnowledgeClientSessionManager =>
+  new KnowledgeClientSessionManager(createSqliteProjectStoreFactory(), adapter);

@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS project_meta (
   created_at_utc TEXT NOT NULL,
   primary_target_sha256 TEXT NULL,
   rea_package_version TEXT NOT NULL,
-  notes TEXT NULL
+  notes TEXT NULL,
+  graph_revision INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -343,5 +344,13 @@ export const ensureKnowledgeSchema = (
   }
 
   verifySchemaIntegrity(db);
+  const metaColumns = db
+    .prepare("PRAGMA table_info(project_meta)")
+    .all() as unknown as readonly { readonly name: string }[];
+  if (!metaColumns.some((c) => c.name === "graph_revision")) {
+    db.exec(
+      "ALTER TABLE project_meta ADD COLUMN graph_revision INTEGER NOT NULL DEFAULT 0",
+    );
+  }
   return CURRENT_KNOWLEDGE_SCHEMA_VERSION;
 };

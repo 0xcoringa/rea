@@ -185,6 +185,8 @@ export const listPortableAnnotationsFromDb = (
     .prepare(
       `SELECT canonical_json FROM portable_annotations WHERE ${clauses.join(" AND ")} ORDER BY rva ASC`,
     )
-    .all(...params) as readonly { readonly canonical_json: string }[];
+    .all(...params) as unknown as readonly {
+    readonly canonical_json: string;
+  }[];
   return rows.map((r) => JSON.parse(r.canonical_json) as PortableAnnotation);
 };

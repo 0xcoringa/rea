@@ -18,7 +18,10 @@ import type {
   SessionRecord,
 } from "../../domain/knowledge/projectArchive.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import type { AnalysisExecution } from "../../ports/AnalysisProvider.js";
+import type {
+  AnalysisExecution,
+  ProviderIdentity,
+} from "../../ports/AnalysisProvider.js";
 import type { InvestigationProjectStorePort } from "../../ports/InvestigationProjectStorePort.js";
 import {
   createSessionOwnerLivenessChecker,
@@ -29,6 +32,24 @@ import {
   extractObservedModuleIdentity,
   extractObservedModuleInstances,
 } from "./extractObservedKnowledge.js";
+import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
+import type { StaticProjectionCacheKey } from "../../domain/knowledge/staticProjectionCacheKey.js";
+import {
+  annotateModuleLocation,
+  type AnnotateModuleLocationInput,
+} from "./PortableAnnotationService.js";
+import {
+  queryKnowledgeGraphWithBudget,
+  type BudgetedKnowledgeGraphPage,
+  type GraphQueryCursor,
+} from "./KnowledgeGraphQueryService.js";
+import {
+  buildStaticCacheKey,
+  lookupStaticProjectionCache,
+  recordStaticProjectionCache,
+  type StaticCacheLookupHit,
+} from "./StaticProjectionCacheService.js";
 
 export interface OpenKnowledgeProjectOptions {
   readonly dbPath: string;
@@ -83,7 +104,7 @@ const buildSessionRecord = (input: {
     input.route?.binding?.identity.version ??
     input.route?.identity.version ??
     null,
-  profile_digest: input.route?.profile?.profileDigest ?? null,
+  profile_digest: input.route?.profile?.digest ?? null,
   owner_pid: process.pid,
   owner_process_start_token: input.startToken,
   lease_heartbeat_utc: input.nowUtc,
@@ -126,6 +147,10 @@ export class SessionKnowledgeBridge {
 
   get activeSessionId(): string | undefined {
     return this.#sessionId;
+  }
+
+  get storeForAnalysis(): InvestigationProjectStorePort | undefined {
+    return this.#store;
   }
 
   async openProject(
@@ -323,5 +348,75 @@ export class SessionKnowledgeBridge {
     if (this.#store === undefined)
       return err(noProjectOpenError("export_project_archive"));
     return this.#store.exportProjectArchive(exportedAtUtc);
+  }
+
+  importProjectArchive(
+    archive: ReaInvestigationProjectArchive,
+  ): Result<void, AnalysisError> {
+    if (this.#store === undefined)
+      return err(noProjectOpenError("import_project_archive"));
+    return this.#store.importProjectArchive(archive);
+  }
+
+  annotateLocation(
+    input: Omit<AnnotateModuleLocationInput, "session_id">,
+  ): Result<PortableAnnotation, AnalysisError> {
+    if (this.#store === undefined || this.#sessionId === undefined)
+      return err(noProjectOpenError("annotate_module_location"));
+    return annotateModuleLocation(this.#store, {
+      ...input,
+      session_id: this.#sessionId,
+    });
+  }
+
+  queryGraphBudgeted(
+    query: KnowledgeGraphQuery = {},
+    options: {
+      readonly detail?: "summary" | "complete";
+      readonly budgetBytes?: number;
+      readonly cursor?: GraphQueryCursor;
+    } = {},
+  ): Result<BudgetedKnowledgeGraphPage, AnalysisError> {
+    if (this.#store === undefined)
+      return err(noProjectOpenError("query_investigation_graph"));
+    return queryKnowledgeGraphWithBudget(this.#store, query, options);
+  }
+
+  buildStaticCacheKey(input: {
+    readonly target: BinaryTarget;
+    readonly provider: ProviderIdentity;
+    readonly profile: AnalysisProfileCommitment;
+    readonly operation: string;
+    readonly parameters: Readonly<Record<string, JsonValue>>;
+  }): StaticProjectionCacheKey {
+    return buildStaticCacheKey({
+      module_sha256: input.target.sha256,
+      provider_id: input.provider.id,
+      provider_version: input.provider.version ?? "unknown",
+      engine_version: input.provider.version ?? "unknown",
+      profile_digest: input.profile.digest,
+      operation: input.operation,
+      parameters: input.parameters,
+    });
+  }
+
+  lookupStaticCache(
+    key: StaticProjectionCacheKey,
+  ): Result<StaticCacheLookupHit | undefined, AnalysisError> {
+    if (this.#store === undefined) return ok(undefined);
+    return lookupStaticProjectionCache(this.#store, key);
+  }
+
+  recordStaticCache(
+    key: StaticProjectionCacheKey,
+    evidence: Evidence,
+    execution: AnalysisExecution,
+  ): Result<boolean, AnalysisError> {
+    if (this.#store === undefined) return ok(false);
+    return recordStaticProjectionCache(this.#store, {
+      key,
+      evidence,
+      execution,
+    });
   }
 }

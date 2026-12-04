@@ -101,7 +101,18 @@ export const listUnknownsInputSchema = z.strictObject({
     ),
 });
 
-/** Exact residual-unknown identity to revalidate. */
+/** Exact residual-unknown identity and optional semantic predicate or analyst attestation. */
 export const verifyUnknownResolutionInputSchema = z.strictObject({
   unknown_id: prefixedDigestSchema("unk"),
+  predicate: z
+    .looseObject({
+      kind: z.string().min(1),
+    })
+    .exactOptional(),
+  analyst_attestation: z
+    .strictObject({
+      rationale: z.string().min(1),
+      evidence_ids: z.array(prefixedDigestSchema("ev")),
+    })
+    .exactOptional(),
 });

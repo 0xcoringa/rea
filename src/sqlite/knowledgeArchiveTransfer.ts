@@ -36,6 +36,13 @@ import {
   projectUnknownToGraph,
   rebuildGraphProjectionFromCanonical,
 } from "./knowledgeGraphProjection.js";
+import {
+  assertNoCanonicalConflict,
+  checkJsonEntityConflict,
+  insertModuleChecked,
+  insertModuleInstanceChecked,
+  insertSessionChecked,
+} from "./knowledgeArchiveConflict.js";
 
 const evidenceTargetSha = (evidence: Evidence): string | null => {
   if (evidence.subject.identity.kind === "file")
@@ -55,9 +62,21 @@ export const writeEvidenceInTx = (
   moduleSha256: string | null,
 ): "added" | "duplicate" => {
   const existing = db
-    .prepare("SELECT 1 FROM evidence_records WHERE evidence_id = ?")
-    .get(evidence.evidence_id);
-  if (existing !== undefined) return "duplicate";
+    .prepare(
+      "SELECT canonical_json FROM evidence_records WHERE evidence_id = ?",
+    )
+    .get(evidence.evidence_id) as
+    | { readonly canonical_json: string }
+    | undefined;
+  if (existing !== undefined) {
+    assertNoCanonicalConflict(
+      "evidence",
+      evidence.evidence_id,
+      JSON.parse(existing.canonical_json),
+      evidence,
+    );
+    return "duplicate";
+  }
 
   const canonical = serializeCanonicalValue(evidence);
   if (canonical === undefined)
@@ -102,6 +121,22 @@ export const writeUnknownInTx = (
   binding?: SemanticUnknownBinding,
 ): void => {
   const validated = residualUnknownSchema.parse(unknown);
+  const existingRev = db
+    .prepare(
+      "SELECT canonical_json FROM unknown_revisions WHERE unknown_id = ? AND revision = ?",
+    )
+    .get(validated.unknown_id, validated.revision) as
+    | { readonly canonical_json: string }
+    | undefined;
+  if (existingRev !== undefined) {
+    assertNoCanonicalConflict(
+      "unknown_revision",
+      `${validated.unknown_id}@r${String(validated.revision)}`,
+      JSON.parse(existingRev.canonical_json),
+      validated,
+    );
+    return;
+  }
   const canonical = serializeCanonicalValue(validated);
   if (canonical === undefined)
     throw new Error("Failed to canonicalize ResidualUnknown");
@@ -174,19 +209,21 @@ export const buildEvidenceBundleFromDb = (db: DatabaseSync): EvidenceBundle => {
   const records = (
     db
       .prepare("SELECT canonical_json FROM evidence_records")
-      .all() as readonly { readonly canonical_json: string }[]
+      .all() as unknown as readonly { readonly canonical_json: string }[]
   ).map((r) => parseEvidence(JSON.parse(r.canonical_json)));
   const unknowns = (
     db
       .prepare("SELECT canonical_json FROM unknown_revisions")
-      .all() as readonly { readonly canonical_json: string }[]
+      .all() as unknown as readonly { readonly canonical_json: string }[]
   ).map((r) => residualUnknownSchema.parse(JSON.parse(r.canonical_json)));
   return createEvidenceBundle(records, unknowns);
 };
 
 const parseJsonColumn = <T>(db: DatabaseSync, table: string): T[] =>
   (
-    db.prepare(`SELECT canonical_json FROM ${table}`).all() as readonly {
+    db
+      .prepare(`SELECT canonical_json FROM ${table}`)
+      .all() as unknown as readonly {
       readonly canonical_json: string;
     }[]
   ).map((r) => JSON.parse(r.canonical_json) as T);
@@ -274,79 +311,30 @@ const importSessionsAndModulesInTx = (
   data: ReaInvestigationProjectArchive,
   fallbackSession: string,
 ): void => {
-  const insSession = db.prepare(
-    `INSERT OR IGNORE INTO sessions (
-      session_id, started_at_utc, closed_at_utc, adapter, target_sha256,
-      provider_id, provider_version, profile_digest, owner_pid,
-      owner_process_start_token, lease_heartbeat_utc, lease_ttl_ms, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const s of data.sessions)
-    insSession.run(
-      s.session_id,
-      s.started_at_utc,
-      s.closed_at_utc,
-      s.adapter,
-      s.target_sha256,
-      s.provider_id,
-      s.provider_version,
-      s.profile_digest,
-      s.owner_pid,
-      s.owner_process_start_token,
-      s.lease_heartbeat_utc,
-      s.lease_ttl_ms,
-      s.status,
-    );
-
-  const insModule = db.prepare(
-    `INSERT OR IGNORE INTO modules (
-      module_sha256, role, name, format, architecture, declared_image_base,
-      size_of_image, sections_json, first_seen_session_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const m of data.modules)
-    insModule.run(
-      m.module_sha256,
-      m.role,
-      m.name,
-      m.format,
-      m.architecture,
-      m.declared_image_base,
-      m.size_of_image,
-      m.sections === undefined ? null : JSON.stringify(m.sections),
-      fallbackSession,
-    );
-
-  const insInstance = db.prepare(
-    `INSERT OR IGNORE INTO module_instances (
-      instance_id, module_sha256, session_id, pid, base_address, mapped_size,
-      load_sequence, loaded_at_monotonic_ms, unloaded_at_monotonic_ms,
-      lifecycle_state, hash_status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
+  for (const s of data.sessions) insertSessionChecked(db, s);
+  for (const m of data.modules) insertModuleChecked(db, m, fallbackSession);
   for (const inst of data.module_instances)
-    insInstance.run(
-      inst.instance_id,
-      inst.module_sha256,
-      inst.session_id,
-      inst.pid,
-      inst.base_address,
-      inst.mapped_size,
-      inst.load_sequence,
-      inst.loaded_at_monotonic_ms,
-      inst.unloaded_at_monotonic_ms,
-      inst.lifecycle_state,
-      inst.hash_status,
-    );
+    insertModuleInstanceChecked(db, inst);
 };
 
-const importKnowledgeEntitiesInTx = (
+const importHypothesesAndExperimentsInTx = (
   db: DatabaseSync,
   data: ReaInvestigationProjectArchive,
 ): void => {
-  for (const rev of data.hypothesis_revisions)
+  for (const rev of data.hypothesis_revisions) {
+    if (
+      checkJsonEntityConflict(db, {
+        table: "hypothesis_revisions",
+        whereSql: "hypothesis_id = ? AND revision = ?",
+        params: [rev.hypothesis_id, rev.revision],
+        entityKind: "hypothesis_revision",
+        entityId: `${rev.hypothesis_id}@r${String(rev.revision)}`,
+        incoming: rev,
+      })
+    )
+      continue;
     db.prepare(
-      `INSERT OR IGNORE INTO hypothesis_revisions (
+      `INSERT INTO hypothesis_revisions (
         hypothesis_id, revision, previous_revision_digest, revision_digest,
         status, changed_by, reason, session_id, recorded_at_utc, canonical_json
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -362,9 +350,21 @@ const importKnowledgeEntitiesInTx = (
       rev.recorded_at_utc,
       JSON.stringify(rev),
     );
-  for (const hyp of data.hypotheses)
+  }
+  for (const hyp of data.hypotheses) {
+    if (
+      checkJsonEntityConflict(db, {
+        table: "hypotheses",
+        whereSql: "hypothesis_id = ?",
+        params: [hyp.hypothesis_id],
+        entityKind: "hypothesis",
+        entityId: hyp.hypothesis_id,
+        incoming: hyp,
+      })
+    )
+      continue;
     db.prepare(
-      `INSERT OR IGNORE INTO hypotheses (
+      `INSERT INTO hypotheses (
         hypothesis_id, revision, previous_revision_digest, revision_digest,
         target_sha256, module_sha256, statement, status, epistemic_tier,
         canonical_json, session_id
@@ -382,9 +382,21 @@ const importKnowledgeEntitiesInTx = (
       JSON.stringify(hyp),
       hyp.session_id,
     );
-  for (const exp of data.experiments)
+  }
+  for (const exp of data.experiments) {
+    if (
+      checkJsonEntityConflict(db, {
+        table: "experiments",
+        whereSql: "experiment_id = ?",
+        params: [exp.experiment_id],
+        entityKind: "experiment",
+        entityId: exp.experiment_id,
+        incoming: exp,
+      })
+    )
+      continue;
     db.prepare(
-      `INSERT OR IGNORE INTO experiments (
+      `INSERT INTO experiments (
         experiment_id, hypothesis_id, session_id, probe_kind, operation,
         status, contradiction_detected, canonical_json
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -398,9 +410,27 @@ const importKnowledgeEntitiesInTx = (
       exp.contradiction_detected ? 1 : 0,
       JSON.stringify(exp),
     );
-  for (const rev of data.portable_annotation_revisions)
+  }
+};
+
+const importPortableAnnotationsInTx = (
+  db: DatabaseSync,
+  data: ReaInvestigationProjectArchive,
+): void => {
+  for (const rev of data.portable_annotation_revisions) {
+    if (
+      checkJsonEntityConflict(db, {
+        table: "portable_annotation_revisions",
+        whereSql: "annotation_id = ? AND revision = ?",
+        params: [rev.annotation_id, rev.revision],
+        entityKind: "portable_annotation_revision",
+        entityId: `${rev.annotation_id}@r${String(rev.revision)}`,
+        incoming: rev,
+      })
+    )
+      continue;
     db.prepare(
-      `INSERT OR IGNORE INTO portable_annotation_revisions (
+      `INSERT INTO portable_annotation_revisions (
         annotation_id, revision, previous_revision_digest, revision_digest,
         status, reason, session_id, recorded_at_utc, canonical_json
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -415,9 +445,21 @@ const importKnowledgeEntitiesInTx = (
       rev.recorded_at_utc,
       JSON.stringify(rev),
     );
-  for (const ann of data.portable_annotations)
+  }
+  for (const ann of data.portable_annotations) {
+    if (
+      checkJsonEntityConflict(db, {
+        table: "portable_annotations",
+        whereSql: "annotation_id = ?",
+        params: [ann.annotation_id],
+        entityKind: "portable_annotation",
+        entityId: ann.annotation_id,
+        incoming: ann,
+      })
+    )
+      continue;
     db.prepare(
-      `INSERT OR IGNORE INTO portable_annotations (
+      `INSERT INTO portable_annotations (
         annotation_id, revision, previous_revision_digest, revision_digest,
         module_sha256, rva, kind, status, epistemic_tier, canonical_json,
         session_id, updated_at_utc
@@ -436,6 +478,15 @@ const importKnowledgeEntitiesInTx = (
       ann.session_id,
       ann.updated_at_utc,
     );
+  }
+};
+
+const importKnowledgeEntitiesInTx = (
+  db: DatabaseSync,
+  data: ReaInvestigationProjectArchive,
+): void => {
+  importHypothesesAndExperimentsInTx(db, data);
+  importPortableAnnotationsInTx(db, data);
 };
 
 export const importProjectArchiveInTx = (

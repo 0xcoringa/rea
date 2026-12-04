@@ -65,6 +65,7 @@ import {
   nativeCallTargetsSchema,
 } from "../domain/native/nativeInstruction.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
+import { semanticUnknownBindingSchema } from "../domain/knowledge/semanticUnknownBinding.js";
 import { residualUnknownSchema } from "../domain/residualUnknown.js";
 import { evidenceBundleSchema } from "../domain/evidenceBundle.js";
 
@@ -631,6 +632,7 @@ export const sessionOutputSchemas = {
       valid: z.boolean(),
       truthVerified: z.boolean(),
       unknown: residualUnknownSchema,
+      semantic_binding: semanticUnknownBindingSchema.exactOptional(),
     }),
   ),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;

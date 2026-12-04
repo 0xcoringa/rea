@@ -9,6 +9,7 @@ import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
 import type { AnalysisProviderSelector } from "../../domain/providerSelection.js";
 import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
+import type { UnknownPredicateInput } from "../../domain/knowledge/semanticUnknownBinding.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { Result } from "../../domain/result.js";
@@ -168,6 +169,16 @@ export interface BinarySessionPort
   recordWorkflowSnapshot(
     input: WorkflowSnapshotRecordInput,
   ): Result<null, EvidenceIntegrityError>;
+  verifyUnknownResolution(
+    unknownId: string,
+    options?: {
+      readonly predicate?: UnknownPredicateInput;
+      readonly analystAttestation?: {
+        readonly rationale: string;
+        readonly evidence_ids: readonly string[];
+      };
+    },
+  ): ReturnType<InvestigationRecordPort["verifyUnknownResolution"]>;
   onAvailabilityChanged?(listener: () => void | Promise<void>): () => void;
   onAnalysisSnapshotChanged?(listener: () => void | Promise<void>): () => void;
 }

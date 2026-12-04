@@ -428,7 +428,20 @@ it("rebuilds graph projections deterministically from canonical tables and rolls
 
   expect(store.rebuildGraphProjection().ok).toBe(true);
   const afterRebuild = store.queryGraph();
-  expect(afterRebuild).toEqual(beforeRebuild);
+  expect(afterRebuild.ok && beforeRebuild.ok).toBe(true);
+  if (afterRebuild.ok && beforeRebuild.ok) {
+    expect(afterRebuild.value.nodes).toEqual(beforeRebuild.value.nodes);
+    expect(afterRebuild.value.edges).toEqual(beforeRebuild.value.edges);
+    expect(afterRebuild.value.total_nodes).toBe(
+      beforeRebuild.value.total_nodes,
+    );
+    expect(afterRebuild.value.total_edges).toBe(
+      beforeRebuild.value.total_edges,
+    );
+    expect(afterRebuild.value.graph_revision ?? 0).toBeGreaterThan(
+      beforeRebuild.value.graph_revision ?? 0,
+    );
+  }
 
   // Failed transaction (FK violation on experiment without hypothesis) rolls back cleanly
   const failedExp = store.saveExperiment(

@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import {
   resolveTypeScriptCompiler,
+  resolveTypeScriptResourcePolicy,
   selectTypeScriptCompiler,
 } from "../../../scripts/run-typescript.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -204,3 +205,130 @@ it.each([undefined, "typescript@stale"])(
     expect(result.stderr).toContain("Compiler identity is missing or stale");
   },
 );
+
+const MIB = 1024 * 1024;
+
+it("adapts TypeScript compiler resource policy to constrained, extreme-low, and high memory hosts", () => {
+  const constrained = resolveTypeScriptResourcePolicy({
+    compilerName: "typescript",
+    args: ["-p", "tsconfig.build.json"],
+    env: {},
+    totalMemoryBytes: 7079 * MIB,
+    freeMemoryBytes: 2500 * MIB,
+    parallelism: 4,
+  });
+  expect(constrained.defaultArgs).toEqual(["--checkers", "1"]);
+  expect(constrained.envOverrides).toEqual({
+    GOMEMLIMIT: "1375MiB",
+    GOMAXPROCS: "2",
+  });
+  expect(constrained.warning).toBeUndefined();
+
+  // Never clamp up to 1024 MiB when free memory is below 1024 MiB.
+  const tightConstrained = resolveTypeScriptResourcePolicy({
+    compilerName: "typescript",
+    args: ["-p", "tsconfig.build.json"],
+    env: {},
+    totalMemoryBytes: 7079 * MIB,
+    freeMemoryBytes: 900 * MIB,
+    parallelism: 4,
+  });
+  expect(tightConstrained.defaultArgs).toEqual(["--checkers", "1"]);
+  expect(tightConstrained.envOverrides.GOMEMLIMIT).toBe("495MiB");
+
+  const extremeLow = resolveTypeScriptResourcePolicy({
+    compilerName: "typescript",
+    args: ["-p", "tsconfig.build.json"],
+    env: {},
+    totalMemoryBytes: 4096 * MIB,
+    freeMemoryBytes: 500 * MIB,
+    parallelism: 4,
+  });
+  expect(extremeLow.defaultArgs).toEqual(["--checkers", "1"]);
+  expect(extremeLow.envOverrides).toEqual({
+    GOMEMLIMIT: "275MiB",
+    GOMAXPROCS: "1",
+  });
+  expect(extremeLow.warning).toContain("Extreme low free memory");
+
+  const criticalLow = resolveTypeScriptResourcePolicy({
+    compilerName: "typescript",
+    args: ["-p", "tsconfig.build.json"],
+    env: {},
+    totalMemoryBytes: 4096 * MIB,
+    freeMemoryBytes: 200 * MIB,
+    parallelism: 4,
+  });
+  expect(criticalLow.defaultArgs).toEqual(["--checkers", "1"]);
+  expect(criticalLow.envOverrides).toEqual({
+    GOMEMLIMIT: "200MiB",
+    GOMAXPROCS: "1",
+  });
+  expect(criticalLow.warning).toContain("Extreme low free memory");
+
+  const highMemory = resolveTypeScriptResourcePolicy({
+    compilerName: "typescript",
+    args: ["-p", "tsconfig.build.json"],
+    env: {},
+    totalMemoryBytes: 32768 * MIB,
+    freeMemoryBytes: 20480 * MIB,
+    parallelism: 8,
+  });
+  expect(highMemory.defaultArgs).toEqual(["--checkers", "2"]);
+  expect(highMemory.envOverrides).toEqual({
+    GOMEMLIMIT: "3072MiB",
+  });
+  expect(highMemory.warning).toBeUndefined();
+});
+
+it("preserves explicit --checkers N, --checkers=N, GOMEMLIMIT, and GOMAXPROCS overrides", () => {
+  const spaced = resolveTypeScriptResourcePolicy({
+    compilerName: "typescript",
+    args: ["--checkers", "4", "--noEmit"],
+    env: { GOMEMLIMIT: "4GiB", GOMAXPROCS: "4" },
+    totalMemoryBytes: 4096 * MIB,
+    freeMemoryBytes: 500 * MIB,
+    parallelism: 4,
+  });
+  expect(spaced.defaultArgs).toEqual([]);
+  expect(spaced.envOverrides).toEqual({});
+
+  const equals = resolveTypeScriptResourcePolicy({
+    compilerName: "typescript",
+    args: ["--checkers=3", "--noEmit"],
+    env: { GOMEMLIMIT: "2500MiB" },
+    totalMemoryBytes: 7079 * MIB,
+    freeMemoryBytes: 1500 * MIB,
+    parallelism: 4,
+  });
+  expect(equals.defaultArgs).toEqual([]);
+  expect(equals.envOverrides).toEqual({ GOMAXPROCS: "2" });
+
+  const tsrs = resolveTypeScriptResourcePolicy({
+    compilerName: "tsrs",
+    args: ["--checkers=2", "--maxMemory=2G"],
+    env: {},
+    totalMemoryBytes: 7079 * MIB,
+    freeMemoryBytes: 1500 * MIB,
+    parallelism: 4,
+  });
+  expect(tsrs.defaultArgs).toEqual([]);
+  expect(tsrs.envOverrides).toEqual({});
+});
+
+it("preserves both --checkers N and --checkers=N identically to invoking the compiler directly", () => {
+  const spaced = execute(launcher, ["--checkers", "1", "--version"]);
+  expect(spaced.error).toBeUndefined();
+  expect(spaced.status, spaced.stdout + spaced.stderr).toBe(0);
+
+  const equalsViaLauncher = execute(launcher, ["--checkers=1", "--version"]);
+  const equalsDirect = execute(resolveTypeScriptCompiler().launcher, [
+    "--checkers=1",
+    "--version",
+  ]);
+  expect(equalsViaLauncher.error).toBeUndefined();
+  expect(equalsViaLauncher.status).toBe(equalsDirect.status);
+  expect(equalsViaLauncher.stdout + equalsViaLauncher.stderr).toBe(
+    equalsDirect.stdout + equalsDirect.stderr,
+  );
+});

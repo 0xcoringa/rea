@@ -17,7 +17,7 @@ import {
   managedStaticProviderDeclaration,
 } from "./auxiliaryAnalysisProviders.js";
 import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
-import { composeBinarySession } from "../application/binary/BinarySessionComposition.js";
+import { composeKnowledgeBinarySession } from "../application/binary/BinarySessionComposition.js";
 import { LINUX_HOPPER_LAUNCHER_VERIFICATION } from "../application/LinuxHopper.js";
 import { LazyAnalysisProvider } from "../application/binary/LazyAnalysisProvider.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -26,6 +26,7 @@ import {
   BUNDLE_ARTIFACT_RESOURCE_OPERATIONS,
   BUNDLE_NATIVE_RESOURCE_OPERATIONS,
 } from "../ports/BundleResourceOperations.js";
+import { createSqliteProjectStoreFactory } from "./knowledgeProject.js";
 
 /**
  * Compose the target-switching runtime shared directly by CLI and MCP adapters.
@@ -101,18 +102,23 @@ const composeDeepBinarySession = (
         ({ operation, available }) => operation === inspection && available,
       ),
     );
-  return composeBinarySession(
-    new AnalysisProviderRegistry(
+  return composeKnowledgeBinarySession({
+    registry: new AnalysisProviderRegistry(
       [hopper, ghidra, ida, kuna],
       config.analysisProvider,
       nativeInspectionAvailable ? isAppleDispatchMetadataTarget : undefined,
     ),
-    auxiliaryDeclarations.map(
+    auxiliaryProviders: auxiliaryDeclarations.map(
       (declaration) => new LazyAnalysisProvider(declaration),
     ),
-    createBundleResourceFactory(environment, platform, settings),
-    sessionLimitations,
-  );
+    bundleResourceFactory: createBundleResourceFactory(
+      environment,
+      platform,
+      settings,
+    ),
+    ...(sessionLimitations === undefined ? {} : { sessionLimitations }),
+    knowledgeConfig: { storeFactory: createSqliteProjectStoreFactory() },
+  });
 };
 
 const createBundleResourceFactory = (

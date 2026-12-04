@@ -1,4 +1,5 @@
 import { InvestigationRecords } from "../investigation/InvestigationRecords.js";
+import type { BinarySessionKnowledgeConfig } from "../knowledge/SessionKnowledgeBridge.js";
 import type { AnalysisProvider } from "../../ports/AnalysisProvider.js";
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
 import { BinarySession } from "./BinarySession.js";
@@ -21,4 +22,23 @@ export const composeBinarySession = (
     new InvestigationRecords(),
     bundleResourceFactory,
     sessionLimitations,
+  );
+
+/** Compose a `BinarySession` with an explicit persistent Knowledge Engine store factory. */
+export const composeKnowledgeBinarySession = (options: {
+  readonly registry: AnalysisProviderRegistry;
+  readonly auxiliaryProviders?: readonly AnalysisProvider[];
+  readonly bundleResourceFactory?: BundleResourceClientFactory;
+  readonly sessionLimitations?: SessionLimitationDelivery;
+  readonly knowledgeConfig?: BinarySessionKnowledgeConfig;
+}): BinarySession =>
+  new BinarySession(
+    SessionProviderRouter.selectable(
+      options.registry,
+      options.auxiliaryProviders ?? [],
+    ),
+    new InvestigationRecords(),
+    options.bundleResourceFactory,
+    options.sessionLimitations,
+    options.knowledgeConfig,
   );

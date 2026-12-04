@@ -415,7 +415,10 @@ export const ENTRY_FILES = Object.freeze(
       ],
       rust: ["RustBinaryProvider.ts", "RustBinaryProviderIdentity.ts"],
       signals: ["SigrokProviderIdentity.ts", "SigrokRecordingProvider.ts"],
-      sqlite: ["SqliteDatabaseProvider.ts"],
+      sqlite: [
+        "SqliteDatabaseProvider.ts",
+        "SqliteInvestigationProjectStore.ts",
+      ],
       v8: ["V8CodeCacheProvider.ts", "V8CodeCacheProviderIdentity.ts"],
       wasm: ["WabtArtifactProvider.ts", "WabtRelease.ts"],
       yara: ["YaraMatchesProvider.ts", "YaraProviderIdentity.ts"],

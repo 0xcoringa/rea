@@ -123,6 +123,13 @@ import {
   deliverSessionLimitations,
   type SessionLimitationDelivery,
 } from "./SessionLimitationContext.js";
+import {
+  SessionKnowledgeBridge,
+  type BinarySessionKnowledgeConfig,
+  type OpenKnowledgeProjectOptions,
+} from "../knowledge/SessionKnowledgeBridge.js";
+import type { KnowledgeGraphQuery } from "../../domain/knowledge/knowledgeGraph.js";
+import type { PortableAnnotationKind } from "../../domain/knowledge/portableAnnotation.js";
 
 interface SessionRun {
   readonly client: AnalysisClient;
@@ -232,6 +239,7 @@ export class BinarySession
   #pendingBundleResourceCleanup: ActiveBundleResourceSession[] = [];
   readonly #runtimeAvailability = new SessionRuntimeAvailability();
   readonly #availabilityListeners = new Set<() => void | Promise<void>>();
+  readonly #knowledgeBridge: SessionKnowledgeBridge;
 
   constructor(
     providerRouter: SessionProviderRouter,
@@ -239,11 +247,63 @@ export class BinarySession
     bundleResourceFactory?: BundleResourceClientFactory,
     /** How results deliver limitations their provider session shares. */
     sessionLimitations: SessionLimitationDelivery = "inline",
+    knowledgeConfig?: BinarySessionKnowledgeConfig,
   ) {
     super(records);
     this.#providerRouter = providerRouter;
     this.#bundleResourceFactory = bundleResourceFactory;
     this.#sessionLimitations = sessionLimitations;
+    this.#knowledgeBridge = new SessionKnowledgeBridge(knowledgeConfig);
+  }
+
+  /** Open or attach a persistent SQLite knowledge project to this session. */
+  openKnowledgeProject(options: OpenKnowledgeProjectOptions) {
+    return this.#knowledgeBridge.openProject(
+      options,
+      this.#active?.target,
+      this.#active?.route,
+    );
+  }
+
+  /** Close the active knowledge project session and release its store handle. */
+  closeKnowledgeProject(nowUtc?: string) {
+    return this.#knowledgeBridge.closeProject(nowUtc);
+  }
+
+  knowledgeProjectMeta() {
+    return this.#knowledgeBridge.projectMeta();
+  }
+
+  knowledgeSessions() {
+    return this.#knowledgeBridge.listSessions();
+  }
+
+  knowledgeModuleInstances(filters?: {
+    readonly session_id?: string;
+    readonly module_sha256?: string;
+    readonly pid?: number;
+  }) {
+    return this.#knowledgeBridge.listModuleInstances(filters);
+  }
+
+  knowledgeEvidence(evidenceId: string) {
+    return this.#knowledgeBridge.getEvidence(evidenceId);
+  }
+
+  knowledgeAnnotations(filters: {
+    readonly module_sha256: string;
+    readonly rva?: string;
+    readonly kind?: PortableAnnotationKind;
+  }) {
+    return this.#knowledgeBridge.listPortableAnnotations(filters);
+  }
+
+  knowledgeGraph(query?: KnowledgeGraphQuery) {
+    return this.#knowledgeBridge.queryGraph(query);
+  }
+
+  exportKnowledgeArchive(exportedAtUtc?: string) {
+    return this.#knowledgeBridge.exportProjectArchive(exportedAtUtc);
   }
 
   /** Create an isolated session over this session's auxiliary providers. */
@@ -559,7 +619,13 @@ export class BinarySession
           admitted.value,
         );
       };
-      const result = await attempt();
+      let result = await attempt();
+      if (result.ok && options.knowledgeProject !== undefined) {
+        const openedKnowledge = await this.openKnowledgeProject(
+          options.knowledgeProject,
+        );
+        if (!openedKnowledge.ok) result = openedKnowledge;
+      }
       if (result.ok) return result;
       return {
         ...result,
@@ -991,7 +1057,9 @@ export class BinarySession
       await this.#drainCalls(admittedThrough);
       // Disposal ends the process; no caller remains to read a close report.
       const closed = await this.#closeActive(options);
+      const closedKnowledge = this.#knowledgeBridge.closeProject();
       if (!closed.ok) return closed;
+      if (!closedKnowledge.ok) return closedKnowledge;
       this.disposeInvestigationRecords();
       return ok(null);
     });
@@ -1889,10 +1957,36 @@ export class BinarySession
       !isSourceEvidenceRetainable(operation, capability, parameters, {
         snapshotContext,
         requiresSourceEvidence: execution.requiresSourceEvidence === true,
-      }) ||
-      profile === undefined
+      })
     )
       return ok(execution);
+    if (profile === undefined) {
+      if (this.#knowledgeBridge.isOpen) {
+        const evidence = withSessionExecutionProvenance(
+          execution,
+          createAnalysisExecutionEvidence(
+            operation,
+            parameters,
+            {
+              ...execution,
+              subject:
+                execution.subject === undefined
+                  ? active.target
+                  : execution.subject,
+            },
+            "observed",
+            { callerTarget: active.target, immutable: true },
+          ),
+        );
+        const persisted = this.#knowledgeBridge.recordRetainedObservation({
+          evidence,
+          target: active.target,
+          execution,
+        });
+        if (!persisted.ok) return persisted;
+      }
+      return ok(execution);
+    }
     const evidenceExecution = {
       ...execution,
       analysisProfile: profile,
@@ -1927,6 +2021,14 @@ export class BinarySession
       return recorded;
     }
     const authenticated = this.evidenceForAnalysis(evidence.evidence_id);
+    if (this.#knowledgeBridge.isOpen) {
+      const persisted = this.#knowledgeBridge.recordRetainedObservation({
+        evidence: authenticated ?? evidence,
+        target: active.target,
+        execution,
+      });
+      if (!persisted.ok) return persisted;
+    }
     const identified = carrySessionExecutionProvenance(execution, {
       ...execution,
       evidenceId: evidence.evidence_id,

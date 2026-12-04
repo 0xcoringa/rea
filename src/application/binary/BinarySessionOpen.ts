@@ -19,6 +19,7 @@ import {
 } from "../../domain/evidenceErrors.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { err, type Result } from "../../domain/result.js";
+import type { OpenKnowledgeProjectOptions } from "../knowledge/SessionKnowledgeBridge.js";
 import type { SessionProviderRoute } from "./SessionProviderRouter.js";
 import {
   profilelessSnapshotMismatch,
@@ -44,6 +45,7 @@ export interface BinarySessionOpenOptions {
    */
   readonly loadSnapshot?: AnalysisSnapshotLoader;
   readonly providerId?: AnalysisProviderSelector;
+  readonly knowledgeProject?: OpenKnowledgeProjectOptions;
 }
 
 interface CurrentOpenBinding {

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import type {
   AnalysisError,
   AnalysisErrorOptions,
@@ -217,6 +218,31 @@ export const saveExperimentInDb = (
   experiment: ExperimentRun,
 ): void => {
   const validated = experimentRunSchema.parse(experiment);
+  if (validated.status === "planned") {
+    const existingRow = db
+      .prepare("SELECT canonical_json FROM experiments WHERE experiment_id = ?")
+      .get(validated.experiment_id) as
+      | { readonly canonical_json: string }
+      | undefined;
+    if (existingRow !== undefined) {
+      const existing = experimentRunSchema.parse(
+        JSON.parse(existingRow.canonical_json),
+      );
+      if (existing.status !== "planned") {
+        throw new Error(
+          `canonical_state_conflict: cannot overwrite experiment '${validated.experiment_id}' in status '${existing.status}' with planned experiment`,
+        );
+      }
+      if (
+        digestCanonicalValue(existing, "ExperimentRun") !==
+        digestCanonicalValue(validated, "ExperimentRun")
+      ) {
+        throw new Error(
+          `canonical_state_conflict: planned experiment '${validated.experiment_id}' has divergent canonical content`,
+        );
+      }
+    }
+  }
   db.prepare(
     `INSERT INTO experiments (
       experiment_id, hypothesis_id, session_id, probe_kind, operation,

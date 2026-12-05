@@ -137,6 +137,13 @@ export interface InvestigationProjectStorePort {
     hypothesisId: string,
   ): Result<readonly HypothesisRevision[], AnalysisError>;
   saveExperiment(experiment: ExperimentRun): Result<void, AnalysisError>;
+  savePlannedExperimentWithHypothesis?(
+    experiment: ExperimentRun,
+    auxiliaryHypothesis?: {
+      readonly hypothesis: Hypothesis;
+      readonly revision: HypothesisRevision;
+    },
+  ): Result<void, AnalysisError>;
   getExperiment(
     experimentId: string,
   ): Result<ExperimentRun | undefined, AnalysisError>;

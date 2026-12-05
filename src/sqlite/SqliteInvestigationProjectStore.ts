@@ -43,6 +43,10 @@ import type {
 } from "../ports/InvestigationProjectStorePort.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
+  savePlannedExperimentWithHypothesisInTx,
+  type AuxiliaryHypothesisInput,
+} from "./knowledgeExperimentRecovery.js";
+import {
   exportProjectArchiveFromDb,
   importProjectArchiveInTx,
   writeEvidenceInTx,
@@ -353,6 +357,20 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
   saveExperiment(experiment: ExperimentRun): Result<void, AnalysisError> {
     return this.#guardOpen("save_experiment", () =>
       this.#inTransaction(() => saveExperimentInDb(this.db, experiment)),
+    );
+  }
+  savePlannedExperimentWithHypothesis(
+    experiment: ExperimentRun,
+    auxiliaryHypothesis?: AuxiliaryHypothesisInput,
+  ): Result<void, AnalysisError> {
+    return this.#guardOpen("save_planned_experiment_with_hypothesis", () =>
+      this.#inTransaction(() =>
+        savePlannedExperimentWithHypothesisInTx(
+          this.db,
+          experiment,
+          auxiliaryHypothesis,
+        ),
+      ),
     );
   }
   getExperiment(

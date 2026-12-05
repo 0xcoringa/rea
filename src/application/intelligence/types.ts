@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { ellipsisExcerpt } from "../../domain/excerpt.js";
 import type { Evidence } from "../../domain/evidence.js";
 import type { ContradictionFinding } from "../../domain/intelligence/contradictionFinding.js";
 import type { InvestigationPriorityItem } from "../../domain/intelligence/investigationPriority.js";
@@ -7,8 +8,11 @@ import type { PredicateOutcomeKind } from "../../domain/intelligence/predicateEv
 import type { ExperimentRun } from "../../domain/knowledge/experiment.js";
 import type {
   Hypothesis,
+  HypothesisRevision,
   StructuredPredicate,
 } from "../../domain/knowledge/hypothesis.js";
+import { evidenceTargetSha256 } from "../../domain/knowledge/semanticUnknownBinding.js";
+import type { EvidenceSummaryForReasoning } from "../../ports/ReasoningModelPort.js";
 
 export type ToolInputSchemaRegistry = Readonly<Record<string, z.ZodTypeAny>>;
 
@@ -66,3 +70,33 @@ export interface EvidenceAssessmentCandidate {
   readonly evidence: Evidence;
   readonly persisted: boolean;
 }
+
+export interface AdvisoryPrioritizationNote {
+  readonly item_id: string;
+  readonly rationale: string;
+}
+
+export interface ValidatedReasoningOutput {
+  readonly accepted_hypotheses: readonly {
+    readonly hypothesis: Hypothesis;
+    readonly revision: HypothesisRevision;
+  }[];
+  readonly accepted_experiments: readonly ExperimentRun[];
+  readonly advisory_notes: readonly AdvisoryPrioritizationNote[];
+  readonly warnings: readonly string[];
+  readonly used_fallback: boolean;
+}
+
+export const summarizeEvidenceForReasoning = (
+  ev: Evidence,
+  maxChars: number,
+): EvidenceSummaryForReasoning => {
+  const raw = JSON.stringify(ev.normalized_result ?? ev.raw_result ?? null);
+  return {
+    evidence_id: ev.evidence_id,
+    operation: ev.operation,
+    confidence: ev.confidence,
+    target_sha256: evidenceTargetSha256(ev) ?? null,
+    summary: ellipsisExcerpt(raw, maxChars),
+  };
+};

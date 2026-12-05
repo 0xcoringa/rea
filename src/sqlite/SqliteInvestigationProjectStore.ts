@@ -71,6 +71,7 @@ import {
   listExperimentsFromDb,
   listHypothesesFromDb,
   listHypothesisRevisionsFromDb,
+  listModulesFromDb,
   listPortableAnnotationRevisionsFromDb,
   listUnknownsFromDb,
 } from "./knowledgeIntelligenceQueries.js";
@@ -223,6 +224,13 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
       this.#inTransaction(() =>
         upsertModuleInTx(this.db, module, firstSeenSessionId),
       ),
+    );
+  }
+  listModules(
+    filters?: Parameters<InvestigationProjectStorePort["listModules"]>[0],
+  ): Result<readonly ModuleIdentity[], AnalysisError> {
+    return this.#guardOpen("list_modules", () =>
+      listModulesFromDb(this.db, filters),
     );
   }
 

@@ -82,6 +82,9 @@ export interface InvestigationProjectStorePort {
     module: ModuleIdentity,
     firstSeenSessionId: string,
   ): Result<void, AnalysisError>;
+  listModules(filters?: {
+    readonly module_sha256?: string;
+  }): Result<readonly ModuleIdentity[], AnalysisError>;
   listKnownModuleSha256s?(): Result<ReadonlySet<string>, AnalysisError>;
   recordModuleInstance(instance: ModuleInstance): Result<void, AnalysisError>;
   listModuleInstances(filters?: {

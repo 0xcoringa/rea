@@ -12,11 +12,37 @@ import type {
   HypothesisStatus,
 } from "../domain/knowledge/hypothesis.js";
 import type { PortableAnnotationRevision } from "../domain/knowledge/portableAnnotation.js";
+import type { ModuleIdentity } from "../domain/knowledge/moduleCoordinates.js";
 import {
   residualUnknownSchema,
   type ResidualUnknown,
   type UnknownStatus,
 } from "../domain/residualUnknown.js";
+
+export const listModulesFromDb = (
+  db: DatabaseSync,
+  filters?: { readonly module_sha256?: string },
+): readonly ModuleIdentity[] => {
+  const where =
+    filters?.module_sha256 === undefined ? "" : "WHERE module_sha256 = ?";
+  const params =
+    filters?.module_sha256 === undefined ? [] : [filters.module_sha256];
+  const rows = db
+    .prepare(`SELECT * FROM modules ${where} ORDER BY module_sha256 ASC`)
+    .all(...params) as readonly Record<string, unknown>[];
+  return rows.map((row) => ({
+    module_sha256: String(row.module_sha256),
+    role: row.role as ModuleIdentity["role"],
+    name: String(row.name),
+    format: String(row.format),
+    architecture: String(row.architecture),
+    declared_image_base: String(row.declared_image_base),
+    size_of_image: Number(row.size_of_image),
+    ...(typeof row.sections_json === "string"
+      ? { sections: JSON.parse(row.sections_json) }
+      : {}),
+  }));
+};
 
 export const getEvidenceFromDb = (
   db: DatabaseSync,

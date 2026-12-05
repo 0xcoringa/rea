@@ -65,7 +65,9 @@ export interface EvaluateSemanticUnknownInput {
   };
 }
 
-const evidenceTargetSha256 = (evidence: Evidence): string | undefined => {
+export const evidenceTargetSha256 = (
+  evidence: Evidence,
+): string | undefined => {
   if (evidence.subject.identity.kind === "file")
     return evidence.subject.identity.sha256;
   if (
@@ -76,7 +78,7 @@ const evidenceTargetSha256 = (evidence: Evidence): string | undefined => {
   return undefined;
 };
 
-const evidenceMatchesScope = (
+export const evidenceMatchesScope = (
   unknown: ResidualUnknown,
   evidence: Evidence,
   projectModuleSha256s?: ReadonlySet<string>,
@@ -88,7 +90,7 @@ const evidenceMatchesScope = (
   return projectModuleSha256s?.has(targetSha) === true;
 };
 
-const isQualifyingFactualEvidence = (
+export const isQualifyingFactualEvidence = (
   unknown: ResidualUnknown,
   evidence: Evidence,
 ): boolean => {
@@ -104,7 +106,7 @@ const isQualifyingFactualEvidence = (
   return rank[evidence.confidence] >= rank[unknown.required_confidence];
 };
 
-const recordContainsCoordinate = (
+export const recordContainsCoordinate = (
   evidence: Evidence,
   expected: {
     readonly address?: string;
@@ -140,7 +142,7 @@ const DECOMPILE_OR_DISASM_OPERATIONS = new Set([
   "analyze_function",
 ]);
 
-const matchesModuleSha = (
+export const matchesModuleSha = (
   evidence: Evidence,
   expectedModuleSha256: string | undefined,
 ): boolean => {
@@ -227,7 +229,7 @@ const PREDICATE_MATCHERS: {
       : undefined,
 };
 
-const matchesSinglePredicate = <K extends StructuredPredicate["kind"]>(
+export const matchesSinglePredicate = <K extends StructuredPredicate["kind"]>(
   predicate: Extract<StructuredPredicate, { readonly kind: K }>,
   evidence: Evidence,
 ): string | undefined =>

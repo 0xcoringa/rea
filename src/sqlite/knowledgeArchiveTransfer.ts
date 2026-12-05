@@ -1,10 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { serializeCanonicalValue } from "../domain/canonicalDigest.js";
-import { parseEvidence, type Evidence } from "../domain/evidence.js";
-import {
-  createEvidenceBundle,
-  type EvidenceBundle,
-} from "../domain/evidenceBundle.js";
+import type { Evidence } from "../domain/evidence.js";
+import { buildEvidenceBundleFromDb } from "./knowledgeStoreQueries.js";
 import { epistemicTierForEvidence } from "../domain/knowledge/epistemicTier.js";
 import type { ExperimentRun } from "../domain/knowledge/experiment.js";
 import type {
@@ -205,28 +202,20 @@ export const writeUnknownInTx = (
   projectUnknownToGraph(db, validated);
 };
 
-export const buildEvidenceBundleFromDb = (db: DatabaseSync): EvidenceBundle => {
-  const records = (
+const parseJsonColumn = <T>(
+  db: DatabaseSync,
+  table: string,
+  orderBy?: string,
+): T[] => {
+  const orderSql = orderBy === undefined ? "" : ` ORDER BY ${orderBy}`;
+  return (
     db
-      .prepare("SELECT canonical_json FROM evidence_records")
-      .all() as unknown as readonly { readonly canonical_json: string }[]
-  ).map((r) => parseEvidence(JSON.parse(r.canonical_json)));
-  const unknowns = (
-    db
-      .prepare("SELECT canonical_json FROM unknown_revisions")
-      .all() as unknown as readonly { readonly canonical_json: string }[]
-  ).map((r) => residualUnknownSchema.parse(JSON.parse(r.canonical_json)));
-  return createEvidenceBundle(records, unknowns);
-};
-
-const parseJsonColumn = <T>(db: DatabaseSync, table: string): T[] =>
-  (
-    db
-      .prepare(`SELECT canonical_json FROM ${table}`)
+      .prepare(`SELECT canonical_json FROM ${table}${orderSql}`)
       .all() as unknown as readonly {
       readonly canonical_json: string;
     }[]
   ).map((r) => JSON.parse(r.canonical_json) as T);
+};
 
 export interface ProjectArchiveExportContext {
   readonly meta: ProjectMeta;
@@ -301,8 +290,16 @@ export const exportProjectArchiveFromDb = (
       "portable_annotation_revisions",
     ),
     unknown_resolution_bindings: bindings,
-    graph_nodes: parseJsonColumn<KnowledgeGraphNode>(db, "graph_nodes"),
-    graph_edges: parseJsonColumn<KnowledgeGraphEdge>(db, "graph_edges"),
+    graph_nodes: parseJsonColumn<KnowledgeGraphNode>(
+      db,
+      "graph_nodes",
+      "node_id ASC",
+    ),
+    graph_edges: parseJsonColumn<KnowledgeGraphEdge>(
+      db,
+      "graph_edges",
+      "edge_id ASC",
+    ),
   });
 };
 

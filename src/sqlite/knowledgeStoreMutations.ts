@@ -1,5 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ExperimentRun } from "../domain/knowledge/experiment.js";
+import type {
+  AnalysisError,
+  AnalysisErrorOptions,
+} from "../domain/analysisErrorBase.js";
+import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
+import {
+  experimentRunSchema,
+  type ExperimentRun,
+} from "../domain/knowledge/experiment.js";
 import type {
   ModuleIdentity,
   ModuleInstance,
@@ -12,14 +20,80 @@ import {
   sessionRecordSchema,
   type SessionRecord,
 } from "../domain/knowledge/projectArchive.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { err, ok, type Result } from "../domain/result.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   CURRENT_KNOWLEDGE_SCHEMA_VERSION,
   ensureKnowledgeSchema,
+  KnowledgeSchemaError,
 } from "./knowledgeSchema.js";
+import { projectExperimentToGraphWithWriter } from "./knowledgeExperimentGraph.js";
 import {
   projectModuleInstanceToGraph,
   projectModuleToGraph,
+  writeGraphProjectionInTx,
 } from "./knowledgeGraphProjection.js";
+import { requireSqliteModule } from "./sqliteCapability.js";
+
+export interface OpenSqliteProjectOptions {
+  readonly dbPath: string;
+  readonly projectId: string;
+  readonly reaPackageVersion: string;
+  readonly primaryTargetSha256?: string | null;
+  readonly nowUtc?: string;
+  readonly busyTimeoutMs?: number;
+  readonly sqliteLoader?: () => Promise<unknown>;
+}
+
+export const sqliteDialect = (operation: string) => ({
+  providerId: "sqlite",
+  operation,
+  unclassified: (cause: unknown, details: AnalysisErrorOptions) =>
+    new ProviderAdapterError("sqlite", operation, {
+      ...details,
+      cause,
+      userMessage: `SQLite knowledge store operation '${operation}' failed: ${errorMessage(cause)}`,
+    }),
+});
+
+export const openSqliteKnowledgeDatabase = async (
+  options: OpenSqliteProjectOptions,
+): Promise<Result<DatabaseSync, AnalysisError>> => {
+  const sqlite = await requireSqliteModule(
+    "open_investigation_project",
+    options.sqliteLoader === undefined
+      ? undefined
+      : { loader: options.sqliteLoader },
+  );
+  if (!sqlite.ok) return sqlite;
+
+  let db: DatabaseSync | undefined;
+  try {
+    db = new sqlite.value.DatabaseSync(options.dbPath);
+    initializeKnowledgeDatabase(db, options);
+    return ok(db);
+  } catch (cause: unknown) {
+    try {
+      db?.close();
+    } catch {
+      // Preserve original open/migration failure.
+    }
+    if (cause instanceof KnowledgeSchemaError)
+      return err(
+        new AnalysisOutputError("open_investigation_project", cause.message, {
+          cause,
+        }),
+      );
+    return err(
+      classifyProviderFailure(
+        cause,
+        sqliteDialect("open_investigation_project"),
+      ),
+    );
+  }
+};
 
 export const initializeKnowledgeDatabase = (
   db: DatabaseSync,
@@ -142,6 +216,7 @@ export const saveExperimentInDb = (
   db: DatabaseSync,
   experiment: ExperimentRun,
 ): void => {
+  const validated = experimentRunSchema.parse(experiment);
   db.prepare(
     `INSERT INTO experiments (
       experiment_id, hypothesis_id, session_id, probe_kind, operation,
@@ -152,15 +227,16 @@ export const saveExperimentInDb = (
       contradiction_detected = excluded.contradiction_detected,
       canonical_json = excluded.canonical_json`,
   ).run(
-    experiment.experiment_id,
-    experiment.hypothesis_id,
-    experiment.session_id,
-    experiment.probe_kind,
-    experiment.operation,
-    experiment.status,
-    experiment.contradiction_detected ? 1 : 0,
-    JSON.stringify(experiment),
+    validated.experiment_id,
+    validated.hypothesis_id,
+    validated.session_id,
+    validated.probe_kind,
+    validated.operation,
+    validated.status,
+    validated.contradiction_detected ? 1 : 0,
+    JSON.stringify(validated),
   );
+  projectExperimentToGraphWithWriter(db, validated, writeGraphProjectionInTx);
 };
 
 export const listPortableAnnotationsFromDb = (

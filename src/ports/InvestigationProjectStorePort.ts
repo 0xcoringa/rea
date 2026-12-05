@@ -2,10 +2,15 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { EvidenceBundle } from "../domain/evidenceBundle.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import type { ExperimentRun } from "../domain/knowledge/experiment.js";
+import type {
+  ExperimentProbeKind,
+  ExperimentRun,
+  ExperimentStatus,
+} from "../domain/knowledge/experiment.js";
 import type {
   Hypothesis,
   HypothesisRevision,
+  HypothesisStatus,
 } from "../domain/knowledge/hypothesis.js";
 import type {
   KnowledgeGraphEdge,
@@ -29,7 +34,10 @@ import type {
 } from "../domain/knowledge/projectArchive.js";
 import type { SemanticUnknownBinding } from "../domain/knowledge/semanticUnknownBinding.js";
 import type { StaticProjectionCacheKey } from "../domain/knowledge/staticProjectionCacheKey.js";
-import type { ResidualUnknown } from "../domain/residualUnknown.js";
+import type {
+  ResidualUnknown,
+  UnknownStatus,
+} from "../domain/residualUnknown.js";
 import type { Result } from "../domain/result.js";
 
 export interface ReconcileStaleSessionsResult {
@@ -89,6 +97,11 @@ export interface InvestigationProjectStorePort {
     moduleSha256?: string | null,
   ): Result<"added" | "duplicate", AnalysisError>;
   getEvidence(evidenceId: string): Result<Evidence | undefined, AnalysisError>;
+  listEvidence(filters?: {
+    readonly module_sha256?: string;
+    readonly session_id?: string;
+    readonly operation?: string;
+  }): Result<readonly Evidence[], AnalysisError>;
   appendUnknownRevision(
     unknown: ResidualUnknown,
     binding?: SemanticUnknownBinding,
@@ -96,6 +109,10 @@ export interface InvestigationProjectStorePort {
   getUnknownHead(
     unknownId: string,
   ): Result<ResidualUnknown | undefined, AnalysisError>;
+  listUnknowns(filters?: {
+    readonly status?: UnknownStatus;
+    readonly scope_digest?: string;
+  }): Result<readonly ResidualUnknown[], AnalysisError>;
   getUnknownBinding(
     unknownId: string,
   ): Result<SemanticUnknownBinding | undefined, AnalysisError>;
@@ -108,10 +125,24 @@ export interface InvestigationProjectStorePort {
   getHypothesis(
     hypothesisId: string,
   ): Result<Hypothesis | undefined, AnalysisError>;
+  listHypotheses(filters?: {
+    readonly target_sha256?: string;
+    readonly module_sha256?: string;
+    readonly status?: HypothesisStatus;
+  }): Result<readonly Hypothesis[], AnalysisError>;
   listHypothesisRevisions(
     hypothesisId: string,
   ): Result<readonly HypothesisRevision[], AnalysisError>;
   saveExperiment(experiment: ExperimentRun): Result<void, AnalysisError>;
+  getExperiment(
+    experimentId: string,
+  ): Result<ExperimentRun | undefined, AnalysisError>;
+  listExperiments(filters?: {
+    readonly hypothesis_id?: string;
+    readonly status?: ExperimentStatus;
+    readonly probe_kind?: ExperimentProbeKind;
+    readonly session_id?: string;
+  }): Result<readonly ExperimentRun[], AnalysisError>;
 
   // Portable annotations (Ghidra Windows P0 read-only safe)
   savePortableAnnotationRevision(

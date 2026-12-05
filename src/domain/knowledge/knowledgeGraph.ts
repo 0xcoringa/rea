@@ -22,6 +22,7 @@ export const GRAPH_NODE_TYPES = [
   "PortableAnnotation",
   "Evidence",
   "Hypothesis",
+  "Experiment",
   "Unknown",
 ] as const;
 

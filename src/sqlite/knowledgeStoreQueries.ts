@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
+  createEvidenceBundle,
   parseEvidenceBundle,
   type EvidenceBundle,
 } from "../domain/evidenceBundle.js";
@@ -26,7 +27,8 @@ import {
   type ProjectMeta,
   type SessionRecord,
 } from "../domain/knowledge/projectArchive.js";
-import type { SemanticUnknownBinding } from "../domain/knowledge/semanticUnknownBinding.js";
+import { parseEvidence } from "../domain/evidence.js";
+import { residualUnknownSchema } from "../domain/residualUnknown.js";
 import type { StaticProjectionCacheKey } from "../domain/knowledge/staticProjectionCacheKey.js";
 import type {
   ReconcileStaleSessionsResult,
@@ -436,6 +438,22 @@ export const importEvidenceBundleInTx = (
     }
   }
   return { records_added: recordsAdded, unknowns_added: unknownsAdded };
+};
+
+import type { SemanticUnknownBinding } from "../domain/knowledge/semanticUnknownBinding.js";
+
+export const buildEvidenceBundleFromDb = (db: DatabaseSync): EvidenceBundle => {
+  const records = (
+    db
+      .prepare("SELECT canonical_json FROM evidence_records")
+      .all() as unknown as readonly { readonly canonical_json: string }[]
+  ).map((r) => parseEvidence(JSON.parse(r.canonical_json)));
+  const unknowns = (
+    db
+      .prepare("SELECT canonical_json FROM unknown_revisions")
+      .all() as unknown as readonly { readonly canonical_json: string }[]
+  ).map((r) => residualUnknownSchema.parse(JSON.parse(r.canonical_json)));
+  return createEvidenceBundle(records, unknowns);
 };
 
 export type { EvidenceBundle };

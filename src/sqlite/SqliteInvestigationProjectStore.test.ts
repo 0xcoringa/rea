@@ -18,7 +18,10 @@ import {
   createPortableAnnotation,
   updatePortableAnnotation,
 } from "../domain/knowledge/portableAnnotation.js";
-import { evaluateSemanticUnknownBinding } from "../domain/knowledge/semanticUnknownBinding.js";
+import {
+  evaluateSemanticUnknownBinding,
+  semanticUnknownBindingSchema,
+} from "../domain/knowledge/semanticUnknownBinding.js";
 import { createStaticProjectionCacheKey } from "../domain/knowledge/staticProjectionCacheKey.js";
 import {
   createResidualUnknown,
@@ -524,4 +527,285 @@ it("enforces all 8 fields in static projection cache keys and rejects future or 
     reaPackageVersion: "7.0.0",
   });
   expect(corruptOpen.ok).toBe(false);
+});
+
+const seedM31VerifiedScenario = (store: SqliteInvestigationProjectStore) => {
+  const sess = {
+    session_id: "sess-m31",
+    started_at_utc: "2026-12-04T21:00:00.000Z",
+    closed_at_utc: null,
+    adapter: "cli" as const,
+    target_sha256: EXE_SHA,
+    provider_id: "ghidra",
+    provider_version: "12.2",
+    profile_digest: PROFILE_DIGEST,
+    owner_pid: process.pid,
+    owner_process_start_token: "test-token",
+    lease_heartbeat_utc: "2026-12-04T21:00:00.000Z",
+    lease_ttl_ms: 30_000,
+    status: "active" as const,
+  };
+  expect(store.startSession(sess).ok).toBe(true);
+
+  const evVerify = makeEvidence("procedure_pseudo_code");
+  const evOther = makeEvidence("list_strings");
+  expect(store.recordEvidence(evVerify, sess.session_id, EXE_SHA).ok).toBe(
+    true,
+  );
+  expect(store.recordEvidence(evOther, sess.session_id, EXE_SHA).ok).toBe(true);
+
+  // Unknown 1: attested only (NOT predicate_verified) -> must NOT get resolves edge
+  const unkAttestedBase = createResidualUnknown(
+    {
+      question: "Attested unknown",
+      domain: "control-flow",
+      severity: "medium",
+      supporting_evidence_ids: [],
+      contradicting_evidence_ids: [],
+      required_authority: "shipped-artifact",
+      required_confidence: "observed",
+      required_environment: null,
+      recommended_probes: [],
+      relationships: [],
+    },
+    evVerify.evidence_id,
+    EXE_SHA,
+  );
+  const unkAttested = updateResidualUnknown(
+    unkAttestedBase,
+    {
+      unknown_id: unkAttestedBase.unknown_id,
+      expected_revision: 1,
+      status: "resolved",
+      severity: "medium",
+      supporting_evidence_ids: [evVerify.evidence_id],
+      contradicting_evidence_ids: [],
+      required_authority: "shipped-artifact",
+      required_confidence: "observed",
+      required_environment: null,
+      recommended_probes: [],
+      relationships: [],
+      resolution: {
+        disposition: "verified",
+        rationale: "Analyst attestation only",
+        evidence_ids: [evVerify.evidence_id],
+      },
+    },
+    evVerify.evidence_id,
+  );
+  expect(
+    store.appendUnknownRevision(
+      unkAttested,
+      semanticUnknownBindingSchema.parse({
+        unknown_id: unkAttested.unknown_id,
+        revision: unkAttested.revision,
+        valid: true,
+        verification_mode: "analyst_attested_with_evidence",
+        semantic_binding_status: "attested_unverified_predicate",
+        computational_truth_verified: false,
+        predicate_kind: null,
+        bound_evidence_ids: [evVerify.evidence_id],
+        bound_entities: [],
+        rationale: "Attested only",
+      }),
+    ).ok,
+  ).toBe(true);
+
+  // Unknown 2: predicate_verified -> eligible for resolves ONLY when experiment shares bound_evidence_ids
+  const unkVerifiedBase = createResidualUnknown(
+    {
+      question: "Verified unknown",
+      domain: "control-flow",
+      severity: "high",
+      supporting_evidence_ids: [],
+      contradicting_evidence_ids: [],
+      required_authority: "shipped-artifact",
+      required_confidence: "observed",
+      required_environment: null,
+      recommended_probes: [],
+      relationships: [],
+    },
+    evVerify.evidence_id,
+    EXE_SHA,
+  );
+  const unkVerified = updateResidualUnknown(
+    unkVerifiedBase,
+    {
+      unknown_id: unkVerifiedBase.unknown_id,
+      expected_revision: 1,
+      status: "resolved",
+      severity: "high",
+      supporting_evidence_ids: [evVerify.evidence_id],
+      contradicting_evidence_ids: [],
+      required_authority: "shipped-artifact",
+      required_confidence: "observed",
+      required_environment: null,
+      recommended_probes: [],
+      relationships: [],
+      resolution: {
+        disposition: "verified",
+        rationale: "Predicate verified against evVerify",
+        evidence_ids: [evVerify.evidence_id],
+      },
+    },
+    evVerify.evidence_id,
+  );
+  expect(
+    store.appendUnknownRevision(
+      unkVerified,
+      semanticUnknownBindingSchema.parse({
+        unknown_id: unkVerified.unknown_id,
+        revision: unkVerified.revision,
+        valid: true,
+        verification_mode: "predicate_verified",
+        semantic_binding_status: "verified_match",
+        computational_truth_verified: true,
+        predicate_kind: "function_decompiled_or_disassembled",
+        bound_evidence_ids: [evVerify.evidence_id],
+        bound_entities: ["0x140001010"],
+        rationale: "Matched decompile evidence",
+      }),
+    ).ok,
+  ).toBe(true);
+
+  const h = createHypothesis({
+    target_sha256: EXE_SHA,
+    module_sha256: EXE_SHA,
+    statement: "Function at 0x140001010 returns 0x2a",
+    linked_unknown_ids: [unkAttested.unknown_id, unkVerified.unknown_id],
+    session_id: sess.session_id,
+    recorded_at_utc: "2026-12-04T21:00:04.000Z",
+  });
+  expect(store.saveHypothesisRevision(h.hypothesis, h.revision).ok).toBe(true);
+  return { sess, evVerify, evOther, unkAttested, unkVerified, h };
+};
+
+it("persists ExperimentPlanMetadata, supports M3.1 list queries, and restricts resolves graph edges to verified resolutions", async () => {
+  const dir = await createTestTempDirectory("rea-m31-sqlite-");
+  const dbPath = join(dir, "m31.sqlite");
+  const store = await openStore(dbPath);
+  try {
+    const { sess, evVerify, evOther, unkAttested, unkVerified, h } =
+      seedM31VerifiedScenario(store);
+
+    // Planned experiment -> tests edge only, NO resolves edge
+    const expPlanned = createExperimentRun({
+      hypothesis_id: h.hypothesis.hypothesis_id,
+      session_id: sess.session_id,
+      probe_kind: "static_ghidra",
+      operation: "procedure_pseudo_code",
+      parameters: { address: "0x140001010" },
+      plan_metadata: {
+        rationale: "Decompile function to resolve unknown",
+        target_sha256: EXE_SHA,
+        module_sha256: EXE_SHA,
+        hypothesis_id: h.hypothesis.hypothesis_id,
+        linked_unknown_ids: [unkVerified.unknown_id],
+        evaluation_criteria: {
+          supports_when: "Decompilation succeeds",
+          contradicts_when: "Address is not code",
+          inconclusive_when: "Provider times out",
+        },
+      },
+    });
+    expect(store.saveExperiment(expPlanned).ok).toBe(true);
+
+    // Completed experiment with evOther (no intersection with bound_evidence_ids) -> NO resolves
+    const expOther = finishExperimentRun(
+      createExperimentRun({
+        hypothesis_id: h.hypothesis.hypothesis_id,
+        session_id: sess.session_id,
+        probe_kind: "static_ghidra",
+        operation: "list_strings",
+        parameters: {},
+      }),
+      {
+        status: "completed",
+        result_evidence_ids: [evOther.evidence_id],
+        outcome_summary: "Unrelated strings evidence",
+        contradiction_detected: false,
+      },
+    );
+    expect(store.saveExperiment(expOther).ok).toBe(true);
+
+    // Complete expPlanned with evVerify -> NOW resolves edge MUST exist ONLY for unkVerified
+    const expResolved = finishExperimentRun(expPlanned, {
+      status: "completed",
+      result_evidence_ids: [evVerify.evidence_id],
+      outcome_summary: "Produced verifying evidence",
+      contradiction_detected: false,
+    });
+    expect(store.saveExperiment(expResolved).ok).toBe(true);
+
+    // Verify M3.1 list queries
+    expect(store.listEvidence({ operation: "list_strings" })).toEqual({
+      ok: true,
+      value: [evOther],
+    });
+    expect(store.listUnknowns({ status: "resolved" })).toMatchObject({
+      ok: true,
+      value: expect.arrayContaining([unkAttested, unkVerified]),
+    });
+    expect(store.listHypotheses({ target_sha256: EXE_SHA })).toEqual({
+      ok: true,
+      value: [h.hypothesis],
+    });
+    expect(store.getExperiment(expResolved.experiment_id)).toEqual({
+      ok: true,
+      value: expResolved,
+    });
+    expect(store.listExperiments({ status: "completed" })).toMatchObject({
+      ok: true,
+      value: expect.arrayContaining([expOther, expResolved]),
+    });
+
+    // Verify graph edges: tests exists, resolves exists ONLY for unkVerified from expResolved
+    const resolvesEdges = store.queryGraph({ edge_type: "resolves" });
+    expect(resolvesEdges.ok).toBe(true);
+    if (resolvesEdges.ok) {
+      expect(resolvesEdges.value.edges.length).toBe(1);
+      expect(resolvesEdges.value.edges[0]?.provenance_evidence_ids).toEqual([
+        evVerify.evidence_id,
+      ]);
+    }
+    const testsEdges = store.queryGraph({ edge_type: "tests" });
+    expect(testsEdges.ok).toBe(true);
+    if (testsEdges.ok) {
+      expect(testsEdges.value.edges.length).toBe(2);
+    }
+
+    // Export archive & verify close/reopen + archive round-trip preserve plan_metadata and schema v1
+    const exported = store.exportProjectArchive("2026-12-04T21:00:05.000Z");
+    expect(exported.ok).toBe(true);
+    expect(store.close().ok).toBe(true);
+
+    const reopened = await openStore(dbPath);
+    try {
+      expect(reopened.projectMeta()).toMatchObject({
+        ok: true,
+        value: { schema_version: 1 },
+      });
+      const afterReopen = reopened.getExperiment(expResolved.experiment_id);
+      expect(afterReopen).toEqual({ ok: true, value: expResolved });
+    } finally {
+      reopened.close();
+    }
+
+    if (exported.ok) {
+      const importedStore = await openStore(join(dir, "imported.sqlite"));
+      try {
+        expect(importedStore.importProjectArchive(exported.value).ok).toBe(
+          true,
+        );
+        expect(importedStore.getExperiment(expResolved.experiment_id)).toEqual({
+          ok: true,
+          value: expResolved,
+        });
+      } finally {
+        importedStore.close();
+      }
+    }
+  } finally {
+    store.close();
+  }
 });

@@ -1,13 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import {
-  AnalysisError,
-  type AnalysisErrorOptions,
-} from "../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../domain/analysisErrorCore.js";
-import { parseEvidence, type Evidence } from "../domain/evidence.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import type { Evidence } from "../domain/evidence.js";
 import {
   parseEvidenceBundle,
   type EvidenceBundle,
@@ -40,13 +34,8 @@ import {
 } from "../domain/knowledge/projectArchive.js";
 import type { SemanticUnknownBinding } from "../domain/knowledge/semanticUnknownBinding.js";
 import type { StaticProjectionCacheKey } from "../domain/knowledge/staticProjectionCacheKey.js";
-import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import {
-  residualUnknownSchema,
-  type ResidualUnknown,
-} from "../domain/residualUnknown.js";
+import type { ResidualUnknown } from "../domain/residualUnknown.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 import type {
   InvestigationProjectStorePort,
   ReconcileStaleSessionsResult,
@@ -54,7 +43,6 @@ import type {
 } from "../ports/InvestigationProjectStorePort.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
-  buildEvidenceBundleFromDb,
   exportProjectArchiveFromDb,
   importProjectArchiveInTx,
   writeEvidenceInTx,
@@ -64,16 +52,30 @@ import {
   rebuildGraphProjectionFromCanonical,
   writeGraphProjectionInTx,
 } from "./knowledgeGraphProjection.js";
-import { KnowledgeSchemaError } from "./knowledgeSchema.js";
 import {
-  initializeKnowledgeDatabase,
   listPortableAnnotationsFromDb,
+  openSqliteKnowledgeDatabase,
   recordModuleInstanceInTx,
   saveExperimentInDb,
+  sqliteDialect,
   startSessionInDb,
   upsertModuleInTx,
+  type OpenSqliteProjectOptions,
 } from "./knowledgeStoreMutations.js";
 import {
+  getEvidenceFromDb,
+  getExperimentFromDb,
+  getHypothesisFromDb,
+  getUnknownHeadFromDb,
+  listEvidenceFromDb,
+  listExperimentsFromDb,
+  listHypothesesFromDb,
+  listHypothesisRevisionsFromDb,
+  listPortableAnnotationRevisionsFromDb,
+  listUnknownsFromDb,
+} from "./knowledgeIntelligenceQueries.js";
+import {
+  buildEvidenceBundleFromDb,
   getStaticProjectionCacheFromDb,
   getUnknownBindingFromDb,
   importEvidenceBundleInTx,
@@ -87,28 +89,7 @@ import {
   savePortableAnnotationRevisionInTx,
   toSessionRow,
 } from "./knowledgeStoreQueries.js";
-import { requireSqliteModule } from "./sqliteCapability.js";
-
-export interface OpenSqliteProjectOptions {
-  readonly dbPath: string;
-  readonly projectId: string;
-  readonly reaPackageVersion: string;
-  readonly primaryTargetSha256?: string | null;
-  readonly nowUtc?: string;
-  readonly busyTimeoutMs?: number;
-  readonly sqliteLoader?: () => Promise<unknown>;
-}
-
-const sqliteDialect = (operation: string) => ({
-  providerId: "sqlite",
-  operation,
-  unclassified: (cause: unknown, details: AnalysisErrorOptions) =>
-    new ProviderAdapterError("sqlite", operation, {
-      ...details,
-      cause,
-      userMessage: `SQLite knowledge store operation '${operation}' failed: ${errorMessage(cause)}`,
-    }),
-});
+export type { OpenSqliteProjectOptions };
 
 /**
  * Durable SQLite WAL implementation of `InvestigationProjectStorePort`.
@@ -123,38 +104,10 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
   static async open(
     options: OpenSqliteProjectOptions,
   ): Promise<Result<SqliteInvestigationProjectStore, AnalysisError>> {
-    const sqlite = await requireSqliteModule(
-      "open_investigation_project",
-      options.sqliteLoader === undefined
-        ? undefined
-        : { loader: options.sqliteLoader },
-    );
-    if (!sqlite.ok) return sqlite;
-
-    let db: DatabaseSync | undefined;
-    try {
-      db = new sqlite.value.DatabaseSync(options.dbPath);
-      initializeKnowledgeDatabase(db, options);
-      return ok(new SqliteInvestigationProjectStore(db));
-    } catch (cause: unknown) {
-      try {
-        db?.close();
-      } catch {
-        // Preserve original open/migration failure.
-      }
-      if (cause instanceof KnowledgeSchemaError)
-        return err(
-          new AnalysisOutputError("open_investigation_project", cause.message, {
-            cause,
-          }),
-        );
-      return err(
-        classifyProviderFailure(
-          cause,
-          sqliteDialect("open_investigation_project"),
-        ),
-      );
-    }
+    const opened = await openSqliteKnowledgeDatabase(options);
+    return opened.ok
+      ? ok(new SqliteInvestigationProjectStore(opened.value))
+      : opened;
   }
 
   #guardOpen<T>(operation: string, fn: () => T): Result<T, AnalysisError> {
@@ -308,16 +261,17 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
   }
 
   getEvidence(evidenceId: string): Result<Evidence | undefined, AnalysisError> {
-    return this.#guardOpen("get_evidence", () => {
-      const row = this.db
-        .prepare(
-          "SELECT canonical_json FROM evidence_records WHERE evidence_id = ?",
-        )
-        .get(evidenceId) as { readonly canonical_json: string } | undefined;
-      return row === undefined
-        ? undefined
-        : parseEvidence(JSON.parse(row.canonical_json));
-    });
+    return this.#guardOpen("get_evidence", () =>
+      getEvidenceFromDb(this.db, evidenceId),
+    );
+  }
+
+  listEvidence(
+    filters?: Parameters<InvestigationProjectStorePort["listEvidence"]>[0],
+  ): Result<readonly Evidence[], AnalysisError> {
+    return this.#guardOpen("list_evidence", () =>
+      listEvidenceFromDb(this.db, filters),
+    );
   }
 
   appendUnknownRevision(
@@ -332,16 +286,17 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
   getUnknownHead(
     unknownId: string,
   ): Result<ResidualUnknown | undefined, AnalysisError> {
-    return this.#guardOpen("get_unknown_head", () => {
-      const row = this.db
-        .prepare(
-          "SELECT canonical_json FROM unknown_heads WHERE unknown_id = ?",
-        )
-        .get(unknownId) as { readonly canonical_json: string } | undefined;
-      return row === undefined
-        ? undefined
-        : residualUnknownSchema.parse(JSON.parse(row.canonical_json));
-    });
+    return this.#guardOpen("get_unknown_head", () =>
+      getUnknownHeadFromDb(this.db, unknownId),
+    );
+  }
+
+  listUnknowns(
+    filters?: Parameters<InvestigationProjectStorePort["listUnknowns"]>[0],
+  ): Result<readonly ResidualUnknown[], AnalysisError> {
+    return this.#guardOpen("list_unknowns", () =>
+      listUnknownsFromDb(this.db, filters),
+    );
   }
 
   getUnknownBinding(
@@ -366,38 +321,44 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
   getHypothesis(
     hypothesisId: string,
   ): Result<Hypothesis | undefined, AnalysisError> {
-    return this.#guardOpen("get_hypothesis", () => {
-      const row = this.db
-        .prepare(
-          "SELECT canonical_json FROM hypotheses WHERE hypothesis_id = ?",
-        )
-        .get(hypothesisId) as { readonly canonical_json: string } | undefined;
-      return row === undefined
-        ? undefined
-        : (JSON.parse(row.canonical_json) as Hypothesis);
-    });
+    return this.#guardOpen("get_hypothesis", () =>
+      getHypothesisFromDb(this.db, hypothesisId),
+    );
+  }
+
+  listHypotheses(
+    filters?: Parameters<InvestigationProjectStorePort["listHypotheses"]>[0],
+  ): Result<readonly Hypothesis[], AnalysisError> {
+    return this.#guardOpen("list_hypotheses", () =>
+      listHypothesesFromDb(this.db, filters),
+    );
   }
 
   listHypothesisRevisions(
     hypothesisId: string,
   ): Result<readonly HypothesisRevision[], AnalysisError> {
-    return this.#guardOpen("list_hypothesis_revisions", () => {
-      const rows = this.db
-        .prepare(
-          "SELECT canonical_json FROM hypothesis_revisions WHERE hypothesis_id = ? ORDER BY revision ASC",
-        )
-        .all(hypothesisId) as unknown as readonly {
-        readonly canonical_json: string;
-      }[];
-      return rows.map(
-        (r) => JSON.parse(r.canonical_json) as HypothesisRevision,
-      );
-    });
+    return this.#guardOpen("list_hypothesis_revisions", () =>
+      listHypothesisRevisionsFromDb(this.db, hypothesisId),
+    );
   }
 
   saveExperiment(experiment: ExperimentRun): Result<void, AnalysisError> {
     return this.#guardOpen("save_experiment", () =>
-      saveExperimentInDb(this.db, experiment),
+      this.#inTransaction(() => saveExperimentInDb(this.db, experiment)),
+    );
+  }
+  getExperiment(
+    experimentId: string,
+  ): Result<ExperimentRun | undefined, AnalysisError> {
+    return this.#guardOpen("get_experiment", () =>
+      getExperimentFromDb(this.db, experimentId),
+    );
+  }
+  listExperiments(
+    filters?: Parameters<InvestigationProjectStorePort["listExperiments"]>[0],
+  ): Result<readonly ExperimentRun[], AnalysisError> {
+    return this.#guardOpen("list_experiments", () =>
+      listExperimentsFromDb(this.db, filters),
     );
   }
 
@@ -425,18 +386,9 @@ export class SqliteInvestigationProjectStore implements InvestigationProjectStor
   listPortableAnnotationRevisions(
     annotationId: string,
   ): Result<readonly PortableAnnotationRevision[], AnalysisError> {
-    return this.#guardOpen("list_portable_annotation_revisions", () => {
-      const rows = this.db
-        .prepare(
-          "SELECT canonical_json FROM portable_annotation_revisions WHERE annotation_id = ? ORDER BY revision ASC",
-        )
-        .all(annotationId) as unknown as readonly {
-        readonly canonical_json: string;
-      }[];
-      return rows.map(
-        (r) => JSON.parse(r.canonical_json) as PortableAnnotationRevision,
-      );
-    });
+    return this.#guardOpen("list_portable_annotation_revisions", () =>
+      listPortableAnnotationRevisionsFromDb(this.db, annotationId),
+    );
   }
 
   upsertGraphProjection(projection: {

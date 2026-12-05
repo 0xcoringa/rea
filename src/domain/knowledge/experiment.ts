@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { prefixedDigestSchema } from "../digests.js";
+import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 
 export const EXPERIMENT_PROBE_KINDS = [
@@ -22,7 +22,30 @@ export const EXPERIMENT_STATUSES = [
 
 export type ExperimentStatus = (typeof EXPERIMENT_STATUSES)[number];
 
-export const experimentRunSchema = z.strictObject({
+export const experimentEvaluationCriteriaSchema = z.strictObject({
+  supports_when: z.string().trim().min(1),
+  contradicts_when: z.string().trim().min(1),
+  inconclusive_when: z.string().trim().min(1),
+});
+
+export type ExperimentEvaluationCriteria = z.infer<
+  typeof experimentEvaluationCriteriaSchema
+>;
+
+export const experimentPlanMetadataSchema = z.strictObject({
+  rationale: z.string().trim().min(1),
+  target_sha256: digestSchema,
+  module_sha256: digestSchema.nullable(),
+  hypothesis_id: prefixedDigestSchema("hyp"),
+  linked_unknown_ids: z.array(prefixedDigestSchema("unk")),
+  evaluation_criteria: experimentEvaluationCriteriaSchema,
+});
+
+export type ExperimentPlanMetadata = z.infer<
+  typeof experimentPlanMetadataSchema
+>;
+
+const experimentRunObjectSchema = z.strictObject({
   experiment_id: prefixedDigestSchema("exp"),
   hypothesis_id: prefixedDigestSchema("hyp"),
   session_id: z.string().min(1),
@@ -33,7 +56,24 @@ export const experimentRunSchema = z.strictObject({
   result_evidence_ids: z.array(prefixedDigestSchema("ev")),
   outcome_summary: z.string().nullable(),
   contradiction_detected: z.boolean(),
+  plan_metadata: experimentPlanMetadataSchema.exactOptional(),
 });
+
+export const experimentRunSchema = experimentRunObjectSchema.superRefine(
+  (value, context) => {
+    if (
+      value.plan_metadata !== undefined &&
+      value.plan_metadata.hypothesis_id !== value.hypothesis_id
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["plan_metadata", "hypothesis_id"],
+        message:
+          "plan_metadata.hypothesis_id must match experiment.hypothesis_id",
+      });
+    }
+  },
+);
 
 export type ExperimentRun = z.infer<typeof experimentRunSchema>;
 
@@ -45,6 +85,7 @@ export const createExperimentRun = (input: {
   readonly operation: string;
   readonly parameters: Readonly<Record<string, JsonValue>>;
   readonly status?: ExperimentStatus;
+  readonly plan_metadata?: ExperimentPlanMetadata;
 }): ExperimentRun => {
   const identityMaterial = {
     hypothesis_id: input.hypothesis_id,
@@ -64,6 +105,9 @@ export const createExperimentRun = (input: {
     result_evidence_ids: [],
     outcome_summary: null,
     contradiction_detected: false,
+    ...(input.plan_metadata === undefined
+      ? {}
+      : { plan_metadata: input.plan_metadata }),
   });
 };
 

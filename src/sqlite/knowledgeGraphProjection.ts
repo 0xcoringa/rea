@@ -16,6 +16,7 @@ import type {
 } from "../domain/knowledge/moduleCoordinates.js";
 import type { PortableAnnotation } from "../domain/knowledge/portableAnnotation.js";
 import type { ResidualUnknown } from "../domain/residualUnknown.js";
+import { rebuildExperimentGraphProjections } from "./knowledgeExperimentGraph.js";
 
 /** Read the monotonic graph snapshot revision persisted in `project_meta`. */
 export const readGraphRevision = (db: DatabaseSync): number => {
@@ -394,4 +395,6 @@ export const rebuildGraphProjectionFromCanonical = (db: DatabaseSync): void => {
       db,
       JSON.parse(row.canonical_json) as PortableAnnotation,
     );
+
+  rebuildExperimentGraphProjections(db, writeGraphProjectionInTx);
 };

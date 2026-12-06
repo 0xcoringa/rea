@@ -285,6 +285,11 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./nativeFunctionMatchingCommands.js"),
     "registerNativeFunctionMatchingCommands",
   ),
+  knowledge: plain(
+    () => import("./knowledgeCommands.js"),
+    (module, context) =>
+      module.registerKnowledgeCommands(context.cli, context.logger),
+  ),
 };
 
 export type CliCommandRegistrationId = keyof typeof CLI_COMMAND_REGISTRATIONS;
@@ -371,7 +376,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "webSourceLocation",
     "application",
   ],
-  session: ["nativeFunctionMatching"],
+  session: ["nativeFunctionMatching", "knowledge"],
 };
 
 /** Registration order: setup, then each family in catalog order. */

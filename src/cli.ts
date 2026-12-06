@@ -75,6 +75,7 @@ import * as webModuleModule from "./cli/webModuleCommands.js";
 import * as webSourceLocationModule from "./cli/webSourceLocationCommands.js";
 import * as applicationModule from "./cli/applicationCommands.js";
 import * as nativeFunctionMatchingModule from "./cli/nativeFunctionMatchingCommands.js";
+import * as knowledgeModule from "./cli/knowledgeCommands.js";
 
 export { closeCliResources } from "./cli/cliResources.js";
 
@@ -142,6 +143,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   webSourceLocation: webSourceLocationModule,
   application: applicationModule,
   nativeFunctionMatching: nativeFunctionMatchingModule,
+  knowledge: knowledgeModule,
 };
 
 /**

@@ -1,7 +1,11 @@
 import type { KnowledgeClientSessionManager } from "../application/knowledge/KnowledgeClientSessionManager.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import type { ReaInvestigationProjectArchive } from "../domain/knowledge/projectArchive.js";
+import { ok, type Result } from "../domain/result.js";
 import {
   annotateModuleLocationInputSchema,
+  assessInvestigationInputSchema,
   closeInvestigationProjectInputSchema,
   exportInvestigationProjectInputSchema,
   importInvestigationProjectInputSchema,
@@ -9,6 +13,32 @@ import {
   openInvestigationProjectInputSchema,
   queryInvestigationGraphInputSchema,
 } from "../contracts/knowledgeToolContracts.js";
+import type { ContractToolBindings } from "./contractToolBindings.js";
+
+const bindAssessInvestigation =
+  (manager: KnowledgeClientSessionManager, connectionRef: object) =>
+  async (rawInput: unknown) => {
+    const input = assessInvestigationInputSchema.parse(rawInput);
+    return manager.assessForConnection(connectionRef, {
+      targetSha256: input.target_sha256,
+      ...(input.now_utc === undefined ? {} : { nowUtc: input.now_utc }),
+      ...(input.persist_hypothesis_revisions === undefined
+        ? {}
+        : {
+            persistHypothesisRevisions: input.persist_hypothesis_revisions,
+          }),
+      ...(input.persist_synthesized_hypotheses === undefined
+        ? {}
+        : {
+            persistSynthesizedHypotheses: input.persist_synthesized_hypotheses,
+          }),
+      ...(input.persist_planned_experiments === undefined
+        ? {}
+        : {
+            persistPlannedExperiments: input.persist_planned_experiments,
+          }),
+    });
+  };
 
 /**
  * Provider-neutral bindings for Knowledge Engine MCP/CLI operations.
@@ -101,4 +131,69 @@ export const createKnowledgeToolBindings = (
       input.archive as unknown as ReaInvestigationProjectArchive,
     );
   },
+  assess_investigation: bindAssessInvestigation(manager, connectionRef),
 });
+
+export interface KnowledgeServiceOptions {
+  readonly manager: KnowledgeClientSessionManager;
+  readonly connectionRef: object;
+}
+
+const asJsonResult = async <T>(
+  promise: Promise<Result<T, AnalysisError>>,
+): Promise<Result<JsonValue, AnalysisError>> => {
+  const res = await promise;
+  return res.ok ? ok(res.value as unknown as JsonValue) : res;
+};
+
+export const createKnowledgeServiceBindings = ({
+  manager,
+  connectionRef,
+}: KnowledgeServiceOptions): ContractToolBindings => {
+  const bindings = createKnowledgeToolBindings(manager, connectionRef);
+  return {
+    open_investigation_project: {
+      admission: "application",
+      value: (input) =>
+        asJsonResult(bindings.open_investigation_project(input)),
+    },
+    close_investigation_project: {
+      admission: "application",
+      value: (input) =>
+        asJsonResult(bindings.close_investigation_project(input)),
+    },
+    annotate_module_location: {
+      admission: "application",
+      value: (input) => asJsonResult(bindings.annotate_module_location(input)),
+    },
+    list_portable_annotations: {
+      admission: "application",
+      value: async (input) => {
+        const res = await bindings.list_portable_annotations(input);
+        return res.ok
+          ? ok({ annotations: res.value } as unknown as JsonValue)
+          : res;
+      },
+    },
+    query_investigation_graph: {
+      admission: "application",
+      value: (input) => asJsonResult(bindings.query_investigation_graph(input)),
+    },
+    export_investigation_project: {
+      admission: "application",
+      value: (input) =>
+        asJsonResult(bindings.export_investigation_project(input)),
+    },
+    import_investigation_project: {
+      admission: "application",
+      value: async (input) => {
+        const res = await bindings.import_investigation_project(input);
+        return res.ok ? ok({ imported: true } as JsonValue) : res;
+      },
+    },
+    assess_investigation: {
+      admission: "application",
+      value: (input) => asJsonResult(bindings.assess_investigation(input)),
+    },
+  };
+};

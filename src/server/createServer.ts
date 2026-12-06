@@ -58,6 +58,9 @@ import {
 } from "../application/ProviderOperationServices.js";
 import { AdbDeviceAnalysisService } from "../application/adb/AdbDeviceAnalysisService.js";
 import { registerGuidedPrompts } from "./registerPrompts.js";
+import { createKnowledgeClientSessionManager } from "../composition/knowledgeProject.js";
+import type { KnowledgeClientSessionManager } from "../application/knowledge/KnowledgeClientSessionManager.js";
+import type { ReasoningModelPort } from "../ports/ReasoningModelPort.js";
 import { registerSessionTools } from "./registerSessionTools.js";
 import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
@@ -92,6 +95,8 @@ export interface CreateServerOptions extends CapabilityServiceOptions {
    * running host; tests select another host here.
    */
   readonly host?: HostPlatform;
+  readonly knowledgeManager?: KnowledgeClientSessionManager;
+  readonly reasoningModel?: ReasoningModelPort;
 }
 
 const createMcpServer = (
@@ -583,6 +588,24 @@ export const createServer = (
       );
     },
     session: () => {
+      const knowledgeManager =
+        options.knowledgeManager ??
+        createKnowledgeClientSessionManager(
+          "mcp",
+          options.reasoningModel === undefined
+            ? undefined
+            : { reasoningModel: options.reasoningModel },
+        );
+      registerServiceTools(
+        server,
+        {
+          knowledge: {
+            manager: knowledgeManager,
+            connectionRef: server,
+          },
+        },
+        { logger: toolLogger },
+      );
       if (session === undefined) return;
       registerSessionTools(server, session, toolLogger, {
         environment,

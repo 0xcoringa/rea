@@ -1,5 +1,7 @@
+import type { IntelligenceEngineService } from "../application/intelligence/IntelligenceEngineService.js";
 import { KnowledgeClientSessionManager } from "../application/knowledge/KnowledgeClientSessionManager.js";
 import type { KnowledgeProjectStoreFactory } from "../application/knowledge/SessionKnowledgeBridge.js";
+import type { ReasoningModelPort } from "../ports/ReasoningModelPort.js";
 import { SqliteInvestigationProjectStore } from "../sqlite/SqliteInvestigationProjectStore.js";
 
 /**
@@ -12,5 +14,13 @@ export const createSqliteProjectStoreFactory =
 
 export const createKnowledgeClientSessionManager = (
   adapter: "cli" | "mcp" = "mcp",
+  options?: {
+    readonly intelligenceEngine?: IntelligenceEngineService;
+    readonly reasoningModel?: ReasoningModelPort;
+  },
 ): KnowledgeClientSessionManager =>
-  new KnowledgeClientSessionManager(createSqliteProjectStoreFactory(), adapter);
+  new KnowledgeClientSessionManager(
+    createSqliteProjectStoreFactory(),
+    adapter,
+    options,
+  );

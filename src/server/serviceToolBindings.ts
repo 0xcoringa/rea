@@ -101,6 +101,10 @@ import { DetailedFailure, ReducibleValue } from "./contractToolHandler.js";
 import type { DesktopBuildToolComputers } from "./desktopBuildDelivery.js";
 import { bindDesktopBuildTools } from "./desktopBuildToolBindings.js";
 import {
+  createKnowledgeServiceBindings,
+  type KnowledgeServiceOptions,
+} from "./knowledgeToolBindings.js";
+import {
   getNavigationContext,
   inspectAddressContext,
   omitContextEvidenceForDelivery,
@@ -817,6 +821,8 @@ const SERVICE_TOOL_BINDINGS = {
         jsonValueResult(accessGuidedWorkflows(input, { contracts: prompts })),
     },
   })) satisfies Bind<readonly PromptContract[]>,
+  knowledge:
+    createKnowledgeServiceBindings satisfies Bind<KnowledgeServiceOptions>,
 } as const;
 
 type ServiceBindings = typeof SERVICE_TOOL_BINDINGS;

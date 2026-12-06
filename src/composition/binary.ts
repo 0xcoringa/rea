@@ -30,6 +30,7 @@ import {
   BUNDLE_NATIVE_RESOURCE_OPERATIONS,
 } from "../ports/BundleResourceOperations.js";
 import { createSqliteProjectStoreFactory } from "./knowledgeProject.js";
+import { createPeMetadataIngestionAdapter } from "./peMetadataIngestion.js";
 
 /**
  * Compose the target-switching runtime shared directly by CLI and MCP adapters.
@@ -120,7 +121,10 @@ const composeDeepBinarySession = (
       settings,
     ),
     ...(sessionLimitations === undefined ? {} : { sessionLimitations }),
-    knowledgeConfig: { storeFactory: createSqliteProjectStoreFactory() },
+    knowledgeConfig: {
+      storeFactory: createSqliteProjectStoreFactory(),
+      peMetadataIngestion: createPeMetadataIngestionAdapter(),
+    },
   });
 };
 

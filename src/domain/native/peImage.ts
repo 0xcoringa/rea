@@ -108,6 +108,8 @@ export type PeImage = BinaryContainer & {
   readonly pe_optional_header_file_offset: number;
   /** SizeOfHeaders as declared; `pe_header_mapping` keeps the file-backed part. */
   readonly pe_size_of_headers: number;
+  /** SizeOfImage as declared in the PE Optional Header. */
+  readonly pe_size_of_image: number;
   /** Declared values the loader ignores or caps, read as the loader reads them. */
   readonly pe_header_anomalies: readonly PeHeaderAnomaly[];
   readonly dll_characteristics: number;
@@ -213,6 +215,7 @@ const buildPeImage = (
     bits,
     dataDirectories,
     sizeOfHeaders,
+    sizeOfImage,
     imageBase,
     sectionAlignment,
     fileAlignment,
@@ -298,6 +301,7 @@ const buildPeImage = (
     pe_data_directories: dataDirectories,
     pe_optional_header_file_offset: optional,
     pe_size_of_headers: sizeOfHeaders,
+    pe_size_of_image: sizeOfImage,
     pe_header_anomalies: anomalies,
     dll_characteristics: dllCharacteristics,
     dll_characteristics_file_offset: optional + 70,

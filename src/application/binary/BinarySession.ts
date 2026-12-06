@@ -267,12 +267,16 @@ export class BinarySession
   }
 
   /** Open or attach a persistent SQLite knowledge project to this session. */
-  openKnowledgeProject(options: OpenKnowledgeProjectOptions) {
-    return this.#knowledgeBridge.openProject(
+  async openKnowledgeProject(options: OpenKnowledgeProjectOptions) {
+    const opened = await this.#knowledgeBridge.openProject(
       options,
       this.#active?.target,
       this.#active?.route,
     );
+    if (opened.ok && this.#active !== undefined) {
+      await this.#knowledgeBridge.ingestObservedPeMetadata(this.#active.target);
+    }
+    return opened;
   }
 
   /** Close the active knowledge project session and release its store handle. */
@@ -708,6 +712,15 @@ export class BinarySession
           options.knowledgeProject,
         );
         if (!openedKnowledge.ok) result = openedKnowledge;
+      } else if (
+        result.ok &&
+        this.#knowledgeBridge.isOpen &&
+        this.#active !== undefined
+      ) {
+        await this.#knowledgeBridge.ingestObservedPeMetadata(
+          this.#active.target,
+          options.signal,
+        );
       }
       if (result.ok) return result;
       return {

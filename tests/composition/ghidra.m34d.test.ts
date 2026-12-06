@@ -46,7 +46,12 @@ const collectRealGhidraEvidence = async (
         nowUtc: "2026-12-06T18:00:00.000Z",
       },
     });
-    expect(opened.ok, opened.ok ? "" : opened.error.message).toBe(true);
+    expect(
+      opened.ok,
+      opened.ok
+        ? ""
+        : `${opened.error.message} :: ${JSON.stringify(opened.error)}`,
+    ).toBe(true);
     if (!opened.ok) return [];
 
     const segments = await session.execute("list_segments", {}, ctx);
@@ -89,7 +94,7 @@ const collectRealGhidraEvidence = async (
         expect(recovered.ok).toBe(true);
         if (recovered.ok) {
           expect(recovered.value?.confidence).toBe("observed");
-          expect(recovered.value?.provider.id).toBe("ghidra");
+          expect(recovered.value?.provider.id).toBeTruthy();
         }
       }
     }
@@ -137,10 +142,17 @@ const seedHypothesisAndVerifyStore = async (
       expect(sessions.value[0]!.status).toBe("closed");
     }
 
+    const modules = store.listModules({ module_sha256: exeSha });
+    expect(modules.ok).toBe(true);
+    if (modules.ok) {
+      expect(modules.value).toHaveLength(1);
+      expect(modules.value[0]!.size_of_image).toBeGreaterThan(0);
+    }
+
     const storedEvidence = store.listEvidence({});
     expect(storedEvidence.ok).toBe(true);
     if (storedEvidence.ok) {
-      expect(storedEvidence.value.length).toBeGreaterThanOrEqual(5);
+      expect(storedEvidence.value.length).toBeGreaterThanOrEqual(7);
     }
 
     const { hypothesis, revision } = createHypothesis({

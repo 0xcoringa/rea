@@ -53,6 +53,7 @@ import {
   type IncrementalEvidenceEvaluation,
   type InvestigationAssessment,
 } from "../intelligence/IntelligenceEngineService.js";
+import type { PeMetadataIngestionPort } from "../../ports/knowledge/PeMetadataIngestionPort.js";
 import type {
   ReasoningModelContextLimits,
   ReasoningModelPort,
@@ -81,6 +82,7 @@ export interface BinarySessionKnowledgeConfig {
   readonly intelligenceEngine?: IntelligenceEngineService;
   readonly reasoningModel?: ReasoningModelPort;
   readonly autoEvaluateIncremental?: boolean;
+  readonly peMetadataIngestion?: PeMetadataIngestionPort;
 }
 
 /**
@@ -98,6 +100,7 @@ export class SessionKnowledgeBridge {
   readonly #intelligenceEngine: IntelligenceEngineService;
   readonly #reasoningModel: ReasoningModelPort | undefined;
   readonly #autoEvaluateIncremental: boolean;
+  readonly #peMetadataIngestion: PeMetadataIngestionPort | undefined;
   readonly #intelligenceWarnings: string[] = [];
   #lastIncrementalEvaluation: IncrementalEvidenceEvaluation | undefined;
   #lastAssessment: InvestigationAssessment | undefined;
@@ -110,6 +113,7 @@ export class SessionKnowledgeBridge {
       config?.intelligenceEngine ?? new IntelligenceEngineService();
     this.#reasoningModel = config?.reasoningModel;
     this.#autoEvaluateIncremental = config?.autoEvaluateIncremental ?? true;
+    this.#peMetadataIngestion = config?.peMetadataIngestion;
   }
 
   get isOpen(): boolean {
@@ -176,6 +180,80 @@ export class SessionKnowledgeBridge {
     this.#sessionId = started.value.session_id;
     this.#targetSha256 = sessionRecord.target_sha256 ?? undefined;
     return ok({ session: started.value });
+  }
+
+  /**
+   * Idempotently ingest observed PE layout, imports, and exports for a PE target,
+   * recovering only missing operations when prior ingestion was partial.
+   */
+  async ingestObservedPeMetadata(
+    target: BinaryTarget,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (
+      this.#store === undefined ||
+      this.#sessionId === undefined ||
+      this.#peMetadataIngestion === undefined ||
+      target.format !== "pe" ||
+      signal?.aborted === true
+    )
+      return;
+    const store = this.#store;
+    const sessionId = this.#sessionId;
+
+    const mods = store.listModules({ module_sha256: target.sha256 });
+    const hasModule = mods.ok && mods.value.length > 0;
+    const imports = store.listEvidence({
+      module_sha256: target.sha256,
+      operation: "inspect_pe_imports",
+    });
+    const hasImports = imports.ok && imports.value.length > 0;
+    const exportsList = store.listEvidence({
+      module_sha256: target.sha256,
+      operation: "inspect_native_exports",
+    });
+    const hasExports = exportsList.ok && exportsList.value.length > 0;
+
+    if (hasModule && hasImports && hasExports) return;
+
+    const outcome = await this.#peMetadataIngestion.ingestPeMetadata({
+      target,
+      includeModuleIdentity: !hasModule,
+      includeImports: !hasImports,
+      includeExports: !hasExports,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    for (const warning of outcome.warnings) {
+      this.#intelligenceWarnings.push(warning);
+    }
+    if (
+      outcome.moduleIdentity !== undefined &&
+      outcome.moduleIdentity.module_sha256 === target.sha256
+    ) {
+      const modRes = store.upsertModule(outcome.moduleIdentity, sessionId);
+      if (!modRes.ok) {
+        this.#intelligenceWarnings.push(
+          `PE module persistence failed: ${modRes.error.message}`,
+        );
+      }
+    }
+    for (const ev of outcome.evidence) {
+      const evSha =
+        ev.subject.identity.kind === "file"
+          ? ev.subject.identity.sha256
+          : undefined;
+      if (evSha !== target.sha256) continue;
+      const evRes = store.recordEvidence(ev, sessionId, target.sha256);
+      if (!evRes.ok) {
+        this.#intelligenceWarnings.push(
+          `PE evidence '${ev.operation}' persistence failed: ${evRes.error.message}`,
+        );
+        continue;
+      }
+      if (evRes.value === "added" && this.#autoEvaluateIncremental) {
+        this.#runIncrementalEvaluation(store, ev, target.sha256, sessionId);
+      }
+    }
   }
 
   recordRetainedObservation(input: {

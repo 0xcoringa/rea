@@ -123,11 +123,16 @@ import {
   deliverSessionLimitations,
   type SessionLimitationDelivery,
 } from "./SessionLimitationContext.js";
-import {
-  SessionKnowledgeBridge,
-  type BinarySessionKnowledgeConfig,
-  type OpenKnowledgeProjectOptions,
+import type {
+  SessionKnowledgeBridge as _SessionKnowledgeBridgeType,
+  BinarySessionKnowledgeConfig,
+  OpenKnowledgeProjectOptions,
 } from "../knowledge/SessionKnowledgeBridge.js";
+import { SessionKnowledgeBridge } from "../knowledge/SessionKnowledgeBridge.js";
+import type {
+  ReasoningModelContextLimits,
+  ReasoningModelPort,
+} from "../../ports/ReasoningModelPort.js";
 import type { KnowledgeGraphQuery } from "../../domain/knowledge/knowledgeGraph.js";
 import type { PortableAnnotationKind } from "../../domain/knowledge/portableAnnotation.js";
 import type { ReaInvestigationProjectArchive } from "../../domain/knowledge/projectArchive.js";
@@ -330,6 +335,31 @@ export class BinarySession
     } = {},
   ) {
     return this.#knowledgeBridge.queryGraphBudgeted(query, options);
+  }
+
+  assessKnowledgeInvestigation(options?: {
+    readonly targetSha256?: string;
+    readonly nowUtc?: string;
+    readonly persistHypothesisRevisions?: boolean;
+    readonly persistSynthesizedHypotheses?: boolean;
+    readonly persistPlannedExperiments?: boolean;
+    readonly reasoningModel?: ReasoningModelPort;
+    readonly reasoningLimits?: ReasoningModelContextLimits;
+    readonly signal?: AbortSignal;
+  }) {
+    return this.#knowledgeBridge.assessInvestigation(options);
+  }
+
+  knowledgeIntelligenceWarnings() {
+    return this.#knowledgeBridge.intelligenceWarnings;
+  }
+
+  lastKnowledgeIncrementalEvaluation() {
+    return this.#knowledgeBridge.lastIncrementalEvaluation;
+  }
+
+  lastKnowledgeAssessment() {
+    return this.#knowledgeBridge.lastAssessment;
   }
 
   override verifyUnknownResolution(

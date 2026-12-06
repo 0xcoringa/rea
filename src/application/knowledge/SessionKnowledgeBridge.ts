@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
@@ -23,11 +22,16 @@ import type {
   ProviderIdentity,
 } from "../../ports/AnalysisProvider.js";
 import type { InvestigationProjectStorePort } from "../../ports/InvestigationProjectStorePort.js";
-import {
-  createSessionOwnerLivenessChecker,
-  readCurrentProcessStartToken,
-} from "../../process/SessionOwnerIdentity.js";
+import { readCurrentProcessStartToken } from "../../process/SessionOwnerIdentity.js";
 import type { SessionProviderRoute } from "../binary/SessionProviderRouter.js";
+import {
+  buildOpenStoreInput,
+  buildSessionRecord,
+  noProjectOpenError,
+  reconcileStoreSessions,
+  type OpenKnowledgeProjectOptions,
+} from "./sessionKnowledgeHelpers.js";
+export type { OpenKnowledgeProjectOptions };
 import {
   extractObservedModuleIdentity,
   extractObservedModuleInstances,
@@ -45,22 +49,21 @@ import {
   type GraphQueryCursor,
 } from "./KnowledgeGraphQueryService.js";
 import {
+  IntelligenceEngineService,
+  type IncrementalEvidenceEvaluation,
+  type InvestigationAssessment,
+} from "../intelligence/IntelligenceEngineService.js";
+import type {
+  ReasoningModelContextLimits,
+  ReasoningModelPort,
+} from "../../ports/ReasoningModelPort.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
+import {
   buildStaticCacheKey,
   lookupStaticProjectionCache,
   recordStaticProjectionCache,
   type StaticCacheLookupHit,
 } from "./StaticProjectionCacheService.js";
-
-export interface OpenKnowledgeProjectOptions {
-  readonly dbPath: string;
-  readonly projectId?: string;
-  readonly reaPackageVersion?: string;
-  readonly adapter?: "cli" | "mcp";
-  readonly primaryTargetSha256?: string | null;
-  readonly nowUtc?: string;
-  readonly busyTimeoutMs?: number;
-  readonly leaseTtlMs?: number;
-}
 
 export type KnowledgeProjectStoreFactory = (options: {
   readonly dbPath: string;
@@ -75,53 +78,10 @@ export interface BinarySessionKnowledgeConfig {
   readonly storeFactory: KnowledgeProjectStoreFactory;
   readonly defaultAdapter?: "cli" | "mcp";
   readonly reaPackageVersion?: string;
+  readonly intelligenceEngine?: IntelligenceEngineService;
+  readonly reasoningModel?: ReasoningModelPort;
+  readonly autoEvaluateIncremental?: boolean;
 }
-
-const noProjectOpenError = (operation: string): AnalysisError =>
-  new AnalysisCapabilityUnavailableError(
-    "knowledge-engine",
-    operation,
-    "No persistent knowledge project is currently open.",
-  );
-
-const buildSessionRecord = (input: {
-  readonly nowUtc: string;
-  readonly adapter: "cli" | "mcp";
-  readonly startToken: string;
-  readonly options: OpenKnowledgeProjectOptions;
-  readonly target?: BinaryTarget;
-  readonly route?: SessionProviderRoute;
-}): SessionRecord => ({
-  session_id: `sess-${randomUUID()}`,
-  started_at_utc: input.nowUtc,
-  closed_at_utc: null,
-  adapter: input.adapter,
-  target_sha256:
-    input.target?.sha256 ?? input.options.primaryTargetSha256 ?? null,
-  provider_id:
-    input.route?.binding?.identity.id ?? input.route?.identity.id ?? null,
-  provider_version:
-    input.route?.binding?.identity.version ??
-    input.route?.identity.version ??
-    null,
-  profile_digest: input.route?.profile?.digest ?? null,
-  owner_pid: process.pid,
-  owner_process_start_token: input.startToken,
-  lease_heartbeat_utc: input.nowUtc,
-  lease_ttl_ms: input.options.leaseTtlMs ?? 30_000,
-  status: "active",
-});
-
-const reconcileStoreSessions = async (
-  store: InvestigationProjectStorePort,
-  nowUtc: string,
-): Promise<Result<void, AnalysisError>> => {
-  const existing = store.listSessions();
-  if (!existing.ok) return ok(undefined);
-  const isAlive = await createSessionOwnerLivenessChecker(existing.value);
-  const reconciled = store.reconcileStaleSessions(isAlive, nowUtc);
-  return reconciled.ok ? ok(undefined) : reconciled;
-};
 
 /**
  * Application-layer coordinator between `BinarySession` and `InvestigationProjectStorePort`.
@@ -131,14 +91,25 @@ const reconcileStoreSessions = async (
 export class SessionKnowledgeBridge {
   #store: InvestigationProjectStorePort | undefined;
   #sessionId: string | undefined;
+  #targetSha256: string | undefined;
   #adapter: "cli" | "mcp";
   readonly #storeFactory: KnowledgeProjectStoreFactory | undefined;
   readonly #reaPackageVersion: string;
+  readonly #intelligenceEngine: IntelligenceEngineService;
+  readonly #reasoningModel: ReasoningModelPort | undefined;
+  readonly #autoEvaluateIncremental: boolean;
+  readonly #intelligenceWarnings: string[] = [];
+  #lastIncrementalEvaluation: IncrementalEvidenceEvaluation | undefined;
+  #lastAssessment: InvestigationAssessment | undefined;
 
   constructor(config?: BinarySessionKnowledgeConfig) {
     this.#storeFactory = config?.storeFactory;
     this.#adapter = config?.defaultAdapter ?? "mcp";
     this.#reaPackageVersion = config?.reaPackageVersion ?? "7.0.0";
+    this.#intelligenceEngine =
+      config?.intelligenceEngine ?? new IntelligenceEngineService();
+    this.#reasoningModel = config?.reasoningModel;
+    this.#autoEvaluateIncremental = config?.autoEvaluateIncremental ?? true;
   }
 
   get isOpen(): boolean {
@@ -172,19 +143,9 @@ export class SessionKnowledgeBridge {
     }
 
     const nowUtc = options.nowUtc ?? new Date().toISOString();
-    const opened = await this.#storeFactory({
-      dbPath: options.dbPath,
-      projectId:
-        options.projectId ??
-        `proj-${target?.sha256.slice(0, 12) ?? randomUUID()}`,
-      reaPackageVersion: options.reaPackageVersion ?? this.#reaPackageVersion,
-      primaryTargetSha256:
-        options.primaryTargetSha256 ?? target?.sha256 ?? null,
-      nowUtc,
-      ...(options.busyTimeoutMs === undefined
-        ? {}
-        : { busyTimeoutMs: options.busyTimeoutMs }),
-    });
+    const opened = await this.#storeFactory(
+      buildOpenStoreInput(options, this.#reaPackageVersion, nowUtc, target),
+    );
     if (!opened.ok) return opened;
 
     const store = opened.value;
@@ -213,6 +174,7 @@ export class SessionKnowledgeBridge {
 
     this.#store = store;
     this.#sessionId = started.value.session_id;
+    this.#targetSha256 = sessionRecord.target_sha256 ?? undefined;
     return ok({ session: started.value });
   }
 
@@ -224,6 +186,7 @@ export class SessionKnowledgeBridge {
     {
       readonly persisted: boolean;
       readonly disposition?: "added" | "duplicate";
+      readonly evaluatedEvidenceIds?: readonly string[];
     },
     AnalysisError
   > {
@@ -232,12 +195,14 @@ export class SessionKnowledgeBridge {
     const store = this.#store;
     const sessionId = this.#sessionId;
 
+    const addedSources: Evidence[] = [];
     for (const src of input.execution?.sourceEvidence ?? []) {
       const srcRes = store.recordEvidence(src, sessionId, input.target.sha256);
       if (!srcRes.ok) {
         srcRes.error.retainPartialObservation(input.evidence);
         return srcRes;
       }
+      if (srcRes.value === "added") addedSources.push(src);
     }
 
     const evRes = store.recordEvidence(
@@ -276,7 +241,121 @@ export class SessionKnowledgeBridge {
       }
     }
 
-    return ok({ persisted: true, disposition: evRes.value });
+    const evaluatedIds: string[] = [];
+    if (this.#autoEvaluateIncremental) {
+      for (const src of addedSources) {
+        this.#runIncrementalEvaluation(
+          store,
+          src,
+          input.target.sha256,
+          sessionId,
+        );
+        evaluatedIds.push(src.evidence_id);
+      }
+      if (evRes.value === "added") {
+        this.#runIncrementalEvaluation(
+          store,
+          input.evidence,
+          input.target.sha256,
+          sessionId,
+        );
+        evaluatedIds.push(input.evidence.evidence_id);
+      }
+    }
+
+    return ok({
+      persisted: true,
+      disposition: evRes.value,
+      ...(evaluatedIds.length > 0
+        ? { evaluatedEvidenceIds: evaluatedIds }
+        : {}),
+    });
+  }
+
+  get intelligenceWarnings(): readonly string[] {
+    return this.#intelligenceWarnings;
+  }
+
+  get lastIncrementalEvaluation(): IncrementalEvidenceEvaluation | undefined {
+    return this.#lastIncrementalEvaluation;
+  }
+
+  get lastAssessment(): InvestigationAssessment | undefined {
+    return this.#lastAssessment;
+  }
+
+  async assessInvestigation(
+    options: {
+      readonly targetSha256?: string;
+      readonly nowUtc?: string;
+      readonly persistHypothesisRevisions?: boolean;
+      readonly persistSynthesizedHypotheses?: boolean;
+      readonly persistPlannedExperiments?: boolean;
+      readonly reasoningModel?: ReasoningModelPort;
+      readonly reasoningLimits?: ReasoningModelContextLimits;
+      readonly signal?: AbortSignal;
+    } = {},
+  ): Promise<Result<InvestigationAssessment, AnalysisError>> {
+    if (this.#store === undefined || this.#sessionId === undefined) {
+      return err(noProjectOpenError("assess_investigation"));
+    }
+    const targetSha256 = options.targetSha256 ?? this.#targetSha256;
+    if (targetSha256 === undefined) {
+      return err(noProjectOpenError("assess_investigation"));
+    }
+    const model = options.reasoningModel ?? this.#reasoningModel;
+    const res = await this.#intelligenceEngine.assessInvestigation({
+      store: this.#store,
+      targetSha256,
+      sessionId: this.#sessionId,
+      recordedAtUtc: options.nowUtc ?? new Date().toISOString(),
+      persistHypothesisRevisions: options.persistHypothesisRevisions === true,
+      persistSynthesizedHypotheses:
+        options.persistSynthesizedHypotheses === true,
+      persistPlannedExperiments: options.persistPlannedExperiments === true,
+      ...(model === undefined ? {} : { reasoningModel: model }),
+      ...(options.reasoningLimits === undefined
+        ? {}
+        : { reasoningLimits: options.reasoningLimits }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+    if (res.ok) {
+      this.#lastAssessment = res.value;
+      this.#intelligenceWarnings.push(...res.value.warnings);
+    } else {
+      this.#intelligenceWarnings.push(
+        `assessInvestigation failed: ${res.error.message}`,
+      );
+    }
+    return res;
+  }
+
+  #runIncrementalEvaluation(
+    store: InvestigationProjectStorePort,
+    evidence: Evidence,
+    targetSha256: string,
+    sessionId: string,
+  ): void {
+    try {
+      const evalRes = this.#intelligenceEngine.evaluateEvidenceIncrementally({
+        store,
+        evidence,
+        targetSha256,
+        sessionId,
+        persistRevisions: true,
+      });
+      if (evalRes.ok) {
+        this.#lastIncrementalEvaluation = evalRes.value;
+      } else {
+        this.#intelligenceWarnings.push(
+          `Incremental intelligence evaluation failed for '${evidence.evidence_id}': ${evalRes.error.message}`,
+        );
+      }
+    } catch (error) {
+      this.#intelligenceWarnings.push(
+        `Incremental intelligence evaluation threw for '${evidence.evidence_id}': ${errorMessage(error)}`,
+      );
+    }
   }
 
   closeProject(nowUtc = new Date().toISOString()): Result<void, AnalysisError> {
@@ -285,6 +364,7 @@ export class SessionKnowledgeBridge {
     const sessionId = this.#sessionId;
     this.#store = undefined;
     this.#sessionId = undefined;
+    this.#targetSha256 = undefined;
 
     if (sessionId !== undefined) {
       const closedSession = store.closeSession(sessionId, nowUtc);

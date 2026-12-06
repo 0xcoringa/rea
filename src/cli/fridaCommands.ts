@@ -4,6 +4,8 @@ import { z } from "zod";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
 import { createFridaInstrumentationProvider } from "../composition/frida.js";
+import { createKnowledgeClientSessionManager } from "../composition/knowledgeProject.js";
+import { localPathStringSchema } from "../domain/localPath.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -143,6 +145,11 @@ export const registerFridaCommands = (
           .string()
           .min(1)
           .describe("Process ID for attach or program path for spawn"),
+        db: localPathStringSchema
+          .optional()
+          .describe(
+            "Optional SQLite investigation project path to persist observations",
+          ),
       },
       cliPositionals: ["target"],
       handlerFields: ["pid", "program", "source_kind"],
@@ -195,7 +202,7 @@ export const registerFridaCommands = (
         },
       },
     },
-    (input, { signal, cliOptions: { target } }) => {
+    (input, { signal, cliOptions: { target, db } }) => {
       const refused = (
         path: string,
         message: string,
@@ -249,14 +256,39 @@ export const registerFridaCommands = (
         );
       return finishAnalysisCommand(
         async () => {
-          const result = await instrumentWithFrida(
-            service,
-            admitted.data,
-            signal,
-          );
-          if (!result.ok) return result;
-          if (result.value.cleanupError !== null) process.exitCode = 1;
-          return ok(result.value.evidence);
+          let scopedManager:
+            | ReturnType<typeof createKnowledgeClientSessionManager>
+            | undefined;
+          let connectionRef: object | undefined;
+          let targetService = service;
+          if (db !== undefined) {
+            scopedManager = createKnowledgeClientSessionManager("cli");
+            connectionRef = {};
+            const opened = await scopedManager.openForConnection(
+              connectionRef,
+              { dbPath: db },
+            );
+            if (!opened.ok) return opened;
+            const mgr = scopedManager;
+            const ref = connectionRef;
+            targetService = new FridaInstrumentationService(provider, {
+              dynamicSink: () => mgr.sinkForConnection(ref),
+            });
+          }
+          try {
+            const result = await instrumentWithFrida(
+              targetService,
+              admitted.data,
+              signal,
+            );
+            if (!result.ok) return result;
+            if (result.value.cleanupError !== null) process.exitCode = 1;
+            return ok(result.value.evidence);
+          } finally {
+            if (scopedManager !== undefined && connectionRef !== undefined) {
+              scopedManager.closeForConnection(connectionRef);
+            }
+          }
         },
         cleanup,
         "frida",

@@ -369,6 +369,14 @@ export const createServer = (
   const javascriptRecoveryService = new JavaScriptRecoveryService(
     javascriptRecovery,
   );
+  const knowledgeManager =
+    options.knowledgeManager ??
+    createKnowledgeClientSessionManager(
+      "mcp",
+      options.reasoningModel === undefined
+        ? undefined
+        : { reasoningModel: options.reasoningModel },
+    );
   registerToolFamilies({
     direct: () =>
       registerServices({
@@ -505,7 +513,11 @@ export const createServer = (
       // analysis admission.
       registerServiceTools(
         server,
-        { frida: new FridaInstrumentationService(fridaInstrumentation) },
+        {
+          frida: new FridaInstrumentationService(fridaInstrumentation, {
+            dynamicSink: () => knowledgeManager.sinkForConnection(server),
+          }),
+        },
         { logger: toolLogger, recordEvidence, evidenceById },
       ),
     apktool: () =>
@@ -588,14 +600,6 @@ export const createServer = (
       );
     },
     session: () => {
-      const knowledgeManager =
-        options.knowledgeManager ??
-        createKnowledgeClientSessionManager(
-          "mcp",
-          options.reasoningModel === undefined
-            ? undefined
-            : { reasoningModel: options.reasoningModel },
-        );
       registerServiceTools(
         server,
         {

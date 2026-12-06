@@ -33,6 +33,14 @@ import type {
   FridaDeviceList,
   FridaProcessList,
 } from "../../domain/fridaDiscovery.js";
+import type { DynamicObservationSink } from "../../ports/knowledge/DynamicObservationSink.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
+import {
+  extractFridaReportedModules,
+  verifySpawnFileAfterLaunch,
+  verifySpawnFileBeforeLaunch,
+  type PreSpawnFileVerification,
+} from "./fridaModuleVerification.js";
 import type {
   FridaDeviceSelector,
   FridaInstrumentationPort,
@@ -116,9 +124,30 @@ const rejectBeforeStart = async (
 /** Shared CLI/MCP workflows for Frida's device and instrumentation operations. */
 export class FridaInstrumentationService {
   readonly #provider: FridaInstrumentationPort;
+  readonly #resolveDynamicSink:
+    | (() => DynamicObservationSink | undefined)
+    | undefined;
+  readonly #sessionPreVerifications = new Map<
+    string,
+    PreSpawnFileVerification
+  >();
+  readonly #sessionMetadata = new Map<
+    string,
+    {
+      readonly mode: "attach" | "spawn";
+      readonly programPath?: string;
+      readonly pid: number;
+    }
+  >();
 
-  constructor(provider: FridaInstrumentationPort) {
+  constructor(
+    provider: FridaInstrumentationPort,
+    options?: {
+      readonly dynamicSink?: () => DynamicObservationSink | undefined;
+    },
+  ) {
     this.#provider = provider;
+    this.#resolveDynamicSink = options?.dynamicSink;
   }
 
   async listDevices(
@@ -178,7 +207,22 @@ export class FridaInstrumentationService {
     operation: string,
   ) {
     if (signal?.aborted) return err(cancelledBy(operation, signal));
+    const preVerification = await verifySpawnFileBeforeLaunch(input);
+    if (signal?.aborted) return err(cancelledBy(operation, signal));
     const started = await this.#provider.startSession(input);
+    if (started.ok) {
+      if (preVerification !== undefined) {
+        this.#sessionPreVerifications.set(
+          started.value.sessionId,
+          preVerification,
+        );
+      }
+      this.#sessionMetadata.set(started.value.sessionId, {
+        mode: started.value.mode,
+        ...(input.mode === "spawn" ? { programPath: input.program } : {}),
+        pid: started.value.pid,
+      });
+    }
     if (!started.ok && signal?.aborted)
       return err(
         analysisErrorWithCancellation(
@@ -188,6 +232,41 @@ export class FridaInstrumentationService {
       );
     if (!started.ok || !signal?.aborted) return started;
     return this.#cancelSession(operation, started.value, input, signal.reason);
+  }
+
+  async #forwardToDynamicSink(options: {
+    readonly evidence: Evidence;
+    readonly sessionId: string;
+    readonly messages: readonly JsonValue[];
+    readonly isPartial?: boolean;
+  }): Promise<void> {
+    const sink = this.#resolveDynamicSink?.();
+    if (sink === undefined) return;
+    try {
+      const meta = this.#sessionMetadata.get(options.sessionId);
+      const pre = this.#sessionPreVerifications.get(options.sessionId);
+      const post = await verifySpawnFileAfterLaunch(pre);
+      const modules = extractFridaReportedModules({
+        mode: meta?.mode ?? "attach",
+        ...(meta?.programPath === undefined
+          ? {}
+          : { programPath: meta.programPath }),
+        messages: options.messages,
+        ...(post === undefined ? {} : { postVerification: post }),
+      });
+      await sink.recordDynamicObservation({
+        evidence: options.evidence,
+        providerId: "frida",
+        providerSessionId: options.sessionId,
+        ...(meta === undefined ? {} : { pid: meta.pid }),
+        modules,
+        ...(options.isPartial === undefined
+          ? {}
+          : { isPartial: options.isPartial }),
+      });
+    } catch {
+      // Persistence failures never discard or abort Frida observations.
+    }
   }
 
   async #cancelSession(
@@ -211,18 +290,28 @@ export class FridaInstrumentationService {
     };
     const closed = await this.#provider.closeSession(session.sessionId);
     const statusAfterCleanup = this.#provider.status(session.sessionId);
-    return err(
-      cancelledFridaSession({
-        operation,
-        input,
-        cause,
-        diagnostics: load?.diagnostics,
-        observation,
-        closed,
-        statusAfterCleanup,
-        script: loaded,
-      }),
-    );
+    const cancelledError = cancelledFridaSession({
+      operation,
+      input,
+      cause,
+      diagnostics: load?.diagnostics,
+      observation,
+      closed,
+      statusAfterCleanup,
+      script: loaded,
+    });
+    if (
+      cancelledError.partialObservation !== undefined &&
+      "evidence_format" in cancelledError.partialObservation
+    ) {
+      await this.#forwardToDynamicSink({
+        evidence: cancelledError.partialObservation,
+        sessionId: session.sessionId,
+        messages: observation.messages,
+        isPartial: true,
+      });
+    }
+    return err(cancelledError);
   }
 
   async loadScript(
@@ -232,20 +321,35 @@ export class FridaInstrumentationService {
   ): Promise<Result<Evidence, AnalysisError>> {
     if (signal?.aborted) return err(cancelledBy("load_frida_script", signal));
     const loaded = await this.#provider.loadScript(sessionId, source, signal);
-    if (!loaded.ok && loaded.error instanceof FridaScriptLoadCancelledError)
-      return err(cancelledScriptEvidence(sessionId, loaded.error));
-    return loaded.ok
-      ? ok(
-          fridaEvidence(
-            "load_frida_script",
-            scriptOutput(loaded.value),
-            {
-              session_id: sessionId,
-            },
-            loaded.value,
-          ),
-        )
-      : loaded;
+    if (!loaded.ok && loaded.error instanceof FridaScriptLoadCancelledError) {
+      const cancelled = cancelledScriptEvidence(sessionId, loaded.error);
+      if (
+        cancelled.partialObservation !== undefined &&
+        "evidence_format" in cancelled.partialObservation
+      ) {
+        await this.#forwardToDynamicSink({
+          evidence: cancelled.partialObservation,
+          sessionId,
+          messages: loaded.error.script.messages,
+          isPartial: true,
+        });
+      }
+      return err(cancelled);
+    }
+    if (!loaded.ok) return loaded;
+    const evidence = fridaEvidence(
+      "load_frida_script",
+      scriptOutput(loaded.value),
+      { session_id: sessionId },
+      loaded.value,
+    );
+    await this.#forwardToDynamicSink({
+      evidence,
+      sessionId,
+      messages: loaded.value.messages,
+      isPartial: loaded.value.messagesTruncated,
+    });
+    return ok(evidence);
   }
 
   resumeSession(sessionId: string, signal?: AbortSignal) {
@@ -407,18 +511,29 @@ export class FridaInstrumentationService {
     };
     const closed = await this.#provider.closeSession(started.value.sessionId);
     const cleanupError = closed.ok ? null : closed.error.message;
-    if (signal?.aborted)
-      return err(
-        cancelledFridaSession({
-          operation: "instrument_with_frida",
-          input,
-          cause: signal.reason,
-          observation,
-          closed,
-          statusAfterCleanup: this.#provider.status(started.value.sessionId),
-          script: loaded.value,
-        }),
-      );
+    if (signal?.aborted) {
+      const cancelledError = cancelledFridaSession({
+        operation: "instrument_with_frida",
+        input,
+        cause: signal.reason,
+        observation,
+        closed,
+        statusAfterCleanup: this.#provider.status(started.value.sessionId),
+        script: loaded.value,
+      });
+      if (
+        cancelledError.partialObservation !== undefined &&
+        "evidence_format" in cancelledError.partialObservation
+      ) {
+        await this.#forwardToDynamicSink({
+          evidence: cancelledError.partialObservation,
+          sessionId: started.value.sessionId,
+          messages: observation.messages,
+          isPartial: true,
+        });
+      }
+      return err(cancelledError);
+    }
     const evidence = fridaEvidence(
       "instrument_with_frida",
       {
@@ -429,6 +544,13 @@ export class FridaInstrumentationService {
       fridaParameters(started.value.sessionId, input, started.value.deviceId),
       loaded.value,
     );
+    await this.#forwardToDynamicSink({
+      evidence,
+      sessionId: started.value.sessionId,
+      messages: observation.messages,
+      isPartial:
+        observation.state === "detached" || observation.messagesTruncated,
+    });
     return ok({
       evidence,
       cleanupError,

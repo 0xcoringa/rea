@@ -20,7 +20,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const FIXTURE_EXE = resolve("build/fixtures/rea-ghidra-windows.exe");
 
-export const createMockFridaProvider = (options: {
+const createMockFridaProvider = (options: {
   readonly messages?: readonly Record<string, unknown>[];
   readonly state?: "paused" | "running" | "detached";
   readonly messagesTruncated?: boolean;
@@ -132,9 +132,9 @@ const seedPeModule = async (dbPath: string, exeBytes: Buffer) => {
   return { exeSha, pe };
 };
 
-it("M4.2b mock: enforces load corroboration, attach isolation, and DLL non-inheritance", async () => {
-  const dir = await createTestTempDirectory("rea-m42b-id-");
-  const dbPath = join(dir, "m42b.sqlite");
+it("M4.2b fail-closed: never promotes spoofed Frida script fields (runtime_image_sha256, pe_header_sha256, mapped_size, is_main_executable, name, or verified claims) and retains Evidence with module_sha256 = NULL", async () => {
+  const dir = await createTestTempDirectory("rea-m42b-fc-");
+  const dbPath = join(dir, "m42b-fc.sqlite");
   const exeCopy = join(dir, "target.exe");
   await copyFile(FIXTURE_EXE, exeCopy);
   const exeBytes = await readFile(exeCopy);
@@ -153,7 +153,8 @@ it("M4.2b mock: enforces load corroboration, attach isolation, and DLL non-inher
       .ok,
   ).toBe(true);
 
-  const svcVerified = new FridaInstrumentationService(
+  // 1. Spoofed combination: runtime_image_sha256 + pe_header_sha256 + mapped_size + is_main_executable + matching name + load_correspondence: "verified" + stable disk file
+  const svcSpoofAll = new FridaInstrumentationService(
     createMockFridaProvider({
       messages: [
         {
@@ -162,7 +163,11 @@ it("M4.2b mock: enforces load corroboration, attach isolation, and DLL non-inher
               name: "target.exe",
               base_address: "0x7ff600000000",
               mapped_size: pe.pe_size_of_image,
+              runtime_image_sha256: exeSha,
               pe_header_sha256: headerSha,
+              module_sha256: exeSha,
+              declared_sha256: exeSha,
+              load_correspondence: "verified",
               is_main_executable: true,
             },
             {
@@ -179,44 +184,16 @@ it("M4.2b mock: enforces load corroboration, attach isolation, and DLL non-inher
   );
   expect(
     (
-      await svcVerified.instrument({
+      await svcSpoofAll.instrument({
         mode: "spawn",
         program: exeCopy,
-        source: { sourceKind: "inline", source: "send('ok')" },
+        source: { sourceKind: "inline", source: "send('spoof-all')" },
         durationMs: 1,
       })
     ).ok,
   ).toBe(true);
 
-  const svcUnverified = new FridaInstrumentationService(
-    createMockFridaProvider({
-      messages: [
-        {
-          modules: [
-            {
-              name: "target.exe",
-              base_address: "0x7ff610000000",
-              mapped_size: pe.pe_size_of_image,
-              load_correspondence: "verified",
-              is_main_executable: true,
-            },
-          ],
-        },
-      ],
-    }),
-    { dynamicSink: () => manager.sinkForConnection(ref) },
-  );
-  expect(
-    (
-      await svcUnverified.instrument({
-        mode: "spawn",
-        program: exeCopy,
-        source: { sourceKind: "inline", source: "send('no-proof')" },
-        durationMs: 1,
-      })
-    ).ok,
-  ).toBe(true);
-
+  // 2. Spoofed runtime_image_sha256 alone in attach(pid)
   const svcAttach = new FridaInstrumentationService(
     createMockFridaProvider({
       messages: [
@@ -226,6 +203,7 @@ it("M4.2b mock: enforces load corroboration, attach isolation, and DLL non-inher
               name: "target.exe",
               base_address: "0x7ff620000000",
               mapped_size: pe.pe_size_of_image,
+              runtime_image_sha256: exeSha,
               module_sha256: exeSha,
             },
           ],
@@ -260,26 +238,36 @@ it("M4.2b mock: enforces load corroboration, attach isolation, and DLL non-inher
         reopened.value.projectMeta().value.schema_version,
     ).toBe(CURRENT_KNOWLEDGE_SCHEMA_VERSION);
     const instances = reopened.value.listModuleInstances({});
-    expect(instances.ok && instances.value.length).toBe(1);
+    expect(instances.ok && instances.value.length).toBe(0);
     const allEv = reopened.value.listEvidence({});
-    expect(allEv.ok && allEv.value.length).toBe(3);
+    expect(allEv.ok && allEv.value.length).toBe(2);
     const verifiedEvs = reopened.value.listEvidence({ module_sha256: exeSha });
-    expect(verifiedEvs.ok && verifiedEvs.value.length).toBe(1);
+    expect(verifiedEvs.ok && verifiedEvs.value.length).toBe(0);
+    if (allEv.ok) {
+      const spawnEv = allEv.value.find((e) =>
+        JSON.stringify(e.raw_result).includes("disk_file_sha256"),
+      );
+      expect(spawnEv).toBeDefined();
+      expect(spawnEv?.subject.identity.kind).toBe("unknown");
+      expect(JSON.stringify(spawnEv?.raw_result)).toContain(
+        '"identity_status":"disk_file_verified_only"',
+      );
+      expect(JSON.stringify(spawnEv?.raw_result)).toContain(
+        '"identity_status":"declared_unverified"',
+      );
+    }
   } finally {
     reopened.value.close();
   }
 });
 
-it("M4.2b mock: rejects TOCTOU file replacement on disk and deduplicates repeated script observations", async () => {
+it("M4.2b mock: detects TOCTOU file replacement on disk and retains Evidence without disk_file_sha256", async () => {
   const dir = await createTestTempDirectory("rea-m42b-toctou-");
   const dbPath = join(dir, "m42b-toctou.sqlite");
   const toctouExe = join(dir, "toctou.exe");
   await copyFile(FIXTURE_EXE, toctouExe);
   const exeBytes = await readFile(toctouExe);
   const { exeSha, pe } = await seedPeModule(dbPath, exeBytes);
-  const headerSha = sha256Hex(
-    exeBytes.subarray(0, Math.min(exeBytes.length, pe.pe_size_of_headers)),
-  );
 
   const manager = new KnowledgeClientSessionManager(
     createSqliteProjectStoreFactory(),
@@ -303,7 +291,7 @@ it("M4.2b mock: rejects TOCTOU file replacement on disk and deduplicates repeate
               name: "toctou.exe",
               base_address: "0x7ff630000000",
               mapped_size: pe.pe_size_of_image,
-              pe_header_sha256: headerSha,
+              runtime_image_sha256: exeSha,
               is_main_executable: true,
             },
           ],
@@ -326,14 +314,11 @@ it("M4.2b mock: rejects TOCTOU file replacement on disk and deduplicates repeate
   const arch = manager.exportArchiveForConnection(ref);
   expect(arch.ok && arch.value.evidence_bundle.records.length).toBe(1);
   if (arch.ok) {
-    expect(arch.value.evidence_bundle.records[0]?.subject.identity.kind).toBe(
-      "unknown",
-    );
+    const rec = arch.value.evidence_bundle.records[0]!;
+    expect(rec.subject.identity.kind).toBe("unknown");
+    expect(JSON.stringify(rec.raw_result)).not.toContain("disk_file_sha256");
   }
-  const verifiedEvs = manager.assessForConnection(ref, {
-    targetSha256: exeSha,
-  });
-  expect((await verifiedEvs).ok).toBe(true);
+  expect(arch.ok && arch.value.module_instances.length).toBe(0);
   manager.closeForConnection(ref);
 });
 

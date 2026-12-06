@@ -1,6 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import { readPeImage } from "../../domain/native/peImage.js";
 import { MAX_INSPECT_PE_IMPORT_FILE_BYTES } from "../../domain/native/peImports.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
@@ -11,42 +10,21 @@ import type { StartFridaSessionInput } from "../../ports/frida/FridaInstrumentat
 export interface PreSpawnFileVerification {
   readonly programPath: string;
   readonly sha256?: string;
-  readonly peSizeOfImage?: number;
-  readonly peHeaderSha256?: string;
   readonly reason?: string;
 }
 
 export interface PostSpawnFileVerification {
   readonly diskFileSha256?: string;
-  readonly peSizeOfImage?: number;
-  readonly peHeaderSha256?: string;
   readonly toctouMismatch: boolean;
   readonly reason?: string;
 }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/iu;
 
-const tryReadPeHeaderFacts = (
-  bytes: Buffer,
-): { readonly peSizeOfImage?: number; readonly peHeaderSha256?: string } => {
-  try {
-    const pe = readPeImage(bytes, "headers");
-    const headerSlice = bytes.subarray(
-      0,
-      Math.min(bytes.length, pe.pe_size_of_headers),
-    );
-    return {
-      peSizeOfImage: pe.pe_size_of_image,
-      peHeaderSha256: sha256Hex(headerSlice),
-    };
-  } catch {
-    return {};
-  }
-};
-
 /**
- * Compute pre-spawn SHA-256 and PE header digest on the actual regular file bytes
- * for local `spawn(program)` sessions. Never trusts caller-supplied hashes.
+ * Compute pre-spawn SHA-256 on the actual regular file bytes for local
+ * `spawn(program)` sessions. This verifies only the file on disk, never the
+ * loaded in-memory process image.
  */
 export const verifySpawnFileBeforeLaunch = async (
   input: StartFridaSessionInput,
@@ -76,11 +54,9 @@ export const verifySpawnFileBeforeLaunch = async (
       };
     }
     const bytes = await readFile(input.program);
-    const peFacts = tryReadPeHeaderFacts(bytes);
     return {
       programPath: input.program,
       sha256: sha256Hex(bytes),
-      ...peFacts,
     };
   } catch {
     return {
@@ -92,7 +68,7 @@ export const verifySpawnFileBeforeLaunch = async (
 
 /**
  * Re-verify the spawned file on disk after session execution to detect TOCTOU
- * replacement between pre-spawn verification and runtime observation.
+ * replacement on disk. Disk stability alone never proves loaded-image identity.
  */
 export const verifySpawnFileAfterLaunch = async (
   pre: PreSpawnFileVerification | undefined,
@@ -115,12 +91,6 @@ export const verifySpawnFileAfterLaunch = async (
     }
     return {
       diskFileSha256: postSha,
-      ...(pre.peSizeOfImage === undefined
-        ? {}
-        : { peSizeOfImage: pre.peSizeOfImage }),
-      ...(pre.peHeaderSha256 === undefined
-        ? {}
-        : { peHeaderSha256: pre.peHeaderSha256 }),
       toctouMismatch: false,
     };
   } catch {
@@ -154,44 +124,15 @@ const extractRuntimeModuleCandidates = (
   return out;
 };
 
-const hasConcreteLoadCorroboration = (
-  candidate: Record<string, unknown>,
-  post: PostSpawnFileVerification,
-): boolean => {
-  if (post.diskFileSha256 === undefined || post.toctouMismatch) return false;
-  const runtimeSha =
-    typeof candidate.runtime_image_sha256 === "string" &&
-    SHA256_HEX.test(candidate.runtime_image_sha256)
-      ? candidate.runtime_image_sha256.toLowerCase()
-      : undefined;
-  if (runtimeSha !== undefined && runtimeSha === post.diskFileSha256) {
-    return true;
-  }
-  const runtimeHeaderSha =
-    typeof candidate.pe_header_sha256 === "string" &&
-    SHA256_HEX.test(candidate.pe_header_sha256)
-      ? candidate.pe_header_sha256.toLowerCase()
-      : undefined;
-  const mappedSize =
-    typeof candidate.mapped_size === "number"
-      ? candidate.mapped_size
-      : undefined;
-  return (
-    runtimeHeaderSha !== undefined &&
-    post.peHeaderSha256 !== undefined &&
-    post.peSizeOfImage !== undefined &&
-    runtimeHeaderSha === post.peHeaderSha256 &&
-    mappedSize === post.peSizeOfImage
-  );
-};
-
 const readDeclaredSha = (cand: Record<string, unknown>): string | undefined => {
   const raw =
     typeof cand.module_sha256 === "string"
       ? cand.module_sha256
       : typeof cand.declared_sha256 === "string"
         ? cand.declared_sha256
-        : undefined;
+        : typeof cand.runtime_image_sha256 === "string"
+          ? cand.runtime_image_sha256
+          : undefined;
   return raw !== undefined && SHA256_HEX.test(raw)
     ? raw.toLowerCase()
     : undefined;
@@ -238,6 +179,9 @@ const toReportedModule = (
       (options.expectedExeName !== undefined &&
         name?.toLowerCase() === options.expectedExeName));
 
+  // Fail-closed: Frida script messages and disk stability never prove that
+  // the in-memory loaded image matches the file on disk. Retain disk_file_sha256
+  // as uncorroborated provenance only (`load_correspondence: "unverified"`).
   const post = options.postVerification;
   if (
     isMainCandidate &&
@@ -248,9 +192,7 @@ const toReportedModule = (
     return {
       ...identityFields,
       disk_file_sha256: post.diskFileSha256,
-      load_correspondence: hasConcreteLoadCorroboration(cand, post)
-        ? "verified"
-        : "unverified",
+      load_correspondence: "unverified",
       is_main_executable: true,
     };
   }
@@ -262,8 +204,9 @@ const toReportedModule = (
 };
 
 /**
- * Extract `DynamicReportedModule[]` from Frida messages while enforcing strict
- * correspondence proof and preventing main-executable hash inheritance to DLLs.
+ * Extract `DynamicReportedModule[]` from Frida messages fail-closed:
+ * untrusted script/provider fields never produce `load_correspondence: "verified"`,
+ * and main-executable disk hashes are never inherited by DLLs.
  */
 export const extractFridaReportedModules = (options: {
   readonly mode: "attach" | "spawn";

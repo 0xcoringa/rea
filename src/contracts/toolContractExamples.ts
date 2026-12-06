@@ -120,4 +120,15 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
     source: "send(Process.id);",
     duration_ms: 1_000,
   },
+  open_investigation_project: { db_path: "/tmp/project.sqlite" },
+  annotate_module_location: {
+    module_sha256: "a".repeat(64),
+    rva: "0x1000",
+    kind: "comment",
+    payload: { text: "Check license" },
+    source_evidence_ids: [`ev_${"1".repeat(64)}`],
+  },
+  list_portable_annotations: { module_sha256: "a".repeat(64) },
+  import_investigation_project: { archive: { project_format: 1 } },
+  assess_investigation: { target_sha256: "a".repeat(64) },
 };

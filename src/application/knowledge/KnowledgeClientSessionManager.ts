@@ -12,6 +12,14 @@ import type {
   GraphQueryCursor,
 } from "./KnowledgeGraphQueryService.js";
 import type { AnnotateModuleLocationInput } from "./PortableAnnotationService.js";
+import type {
+  ReasoningModelContextLimits,
+  ReasoningModelPort,
+} from "../../ports/ReasoningModelPort.js";
+import type {
+  IntelligenceEngineService,
+  InvestigationAssessment,
+} from "../intelligence/IntelligenceEngineService.js";
 import { SessionCapabilityRegistry } from "./SessionCapabilityRegistry.js";
 import {
   SessionKnowledgeBridge,
@@ -30,13 +38,21 @@ export class KnowledgeClientSessionManager {
   readonly #bridges = new WeakMap<object, SessionKnowledgeBridge>();
   readonly #storeFactory: KnowledgeProjectStoreFactory;
   readonly #adapter: "cli" | "mcp";
+  readonly #intelligenceEngine: IntelligenceEngineService | undefined;
+  readonly #reasoningModel: ReasoningModelPort | undefined;
 
   constructor(
     storeFactory: KnowledgeProjectStoreFactory,
     adapter: "cli" | "mcp" = "mcp",
+    options?: {
+      readonly intelligenceEngine?: IntelligenceEngineService;
+      readonly reasoningModel?: ReasoningModelPort;
+    },
   ) {
     this.#storeFactory = storeFactory;
     this.#adapter = adapter;
+    this.#intelligenceEngine = options?.intelligenceEngine;
+    this.#reasoningModel = options?.reasoningModel;
   }
 
   async openForConnection(
@@ -62,6 +78,12 @@ export class KnowledgeClientSessionManager {
     const bridge = new SessionKnowledgeBridge({
       storeFactory: this.#storeFactory,
       defaultAdapter: this.#adapter,
+      ...(this.#intelligenceEngine === undefined
+        ? {}
+        : { intelligenceEngine: this.#intelligenceEngine }),
+      ...(this.#reasoningModel === undefined
+        ? {}
+        : { reasoningModel: this.#reasoningModel }),
     });
     const opened = await bridge.openProject({
       ...options,
@@ -282,5 +304,26 @@ export class KnowledgeClientSessionManager {
     );
     if (!bridge.ok) return bridge;
     return bridge.value.importProjectArchive(archive);
+  }
+
+  async assessForConnection(
+    connectionRef: object,
+    options: {
+      readonly targetSha256: string;
+      readonly nowUtc?: string;
+      readonly persistHypothesisRevisions?: boolean;
+      readonly persistSynthesizedHypotheses?: boolean;
+      readonly persistPlannedExperiments?: boolean;
+      readonly reasoningModel?: ReasoningModelPort;
+      readonly reasoningLimits?: ReasoningModelContextLimits;
+      readonly signal?: AbortSignal;
+    },
+  ): Promise<Result<InvestigationAssessment, AnalysisError>> {
+    const bridge = this.#requireAuthorizedBridge(
+      connectionRef,
+      "assess_investigation",
+    );
+    if (!bridge.ok) return bridge;
+    return bridge.value.assessInvestigation(options);
   }
 }

@@ -91,6 +91,7 @@ export type ModuleInstance = z.infer<typeof moduleInstanceSchema>;
 export interface CreateModuleInstanceInput {
   readonly module_sha256: string;
   readonly session_id: string;
+  readonly provider_session_id?: string;
   readonly pid: number;
   readonly base_address: string;
   readonly mapped_size: number;
@@ -114,6 +115,9 @@ export const createModuleInstance = (
   const identityMaterial = {
     module_sha256: input.module_sha256,
     session_id: input.session_id,
+    ...(input.provider_session_id === undefined
+      ? {}
+      : { provider_session_id: input.provider_session_id }),
     pid: input.pid,
     base_address: normalizedBase.value,
     load_sequence: loadSequence,

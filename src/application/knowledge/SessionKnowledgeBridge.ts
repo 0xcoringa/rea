@@ -55,6 +55,11 @@ import {
 } from "../intelligence/IntelligenceEngineService.js";
 import type { PeMetadataIngestionPort } from "../../ports/knowledge/PeMetadataIngestionPort.js";
 import type {
+  DynamicObservationPersistOutcome,
+  DynamicObservationRecordInput,
+} from "../../ports/knowledge/DynamicObservationSink.js";
+import { persistDynamicObservationToStore } from "./dynamicObservationBridge.js";
+import type {
   ReasoningModelContextLimits,
   ReasoningModelPort,
 } from "../../ports/ReasoningModelPort.js";
@@ -101,6 +106,7 @@ export class SessionKnowledgeBridge {
   readonly #reasoningModel: ReasoningModelPort | undefined;
   readonly #autoEvaluateIncremental: boolean;
   readonly #peMetadataIngestion: PeMetadataIngestionPort | undefined;
+  readonly #dynamicLoadSequences = new Map<string, number>();
   readonly #intelligenceWarnings: string[] = [];
   #lastIncrementalEvaluation: IncrementalEvidenceEvaluation | undefined;
   #lastAssessment: InvestigationAssessment | undefined;
@@ -254,6 +260,40 @@ export class SessionKnowledgeBridge {
         this.#runIncrementalEvaluation(store, ev, target.sha256, sessionId);
       }
     }
+  }
+
+  recordDynamicObservation(
+    input: DynamicObservationRecordInput,
+  ): Result<DynamicObservationPersistOutcome, AnalysisError> {
+    if (this.#store === undefined || this.#sessionId === undefined) {
+      return ok({
+        persisted: false,
+        evidenceId: input.evidence.evidence_id,
+        assignedModuleSha256: null,
+        persistedModuleInstances: 0,
+        skippedModuleInstances: input.modules?.length ?? 0,
+        warnings: ["No knowledge project is open on this session."],
+      });
+    }
+    const store = this.#store;
+    const sessionId = this.#sessionId;
+    const res = persistDynamicObservationToStore({
+      store,
+      knowledgeSessionId: sessionId,
+      input,
+      loadSequences: this.#dynamicLoadSequences,
+      onAddedEvidence: (ev, modSha) => {
+        if (this.#autoEvaluateIncremental && modSha !== null) {
+          this.#runIncrementalEvaluation(store, ev, modSha, sessionId);
+        }
+      },
+    });
+    if (res.ok) {
+      for (const w of res.value.warnings) {
+        this.#intelligenceWarnings.push(w);
+      }
+    }
+    return res;
   }
 
   recordRetainedObservation(input: {

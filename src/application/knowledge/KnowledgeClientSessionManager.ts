@@ -16,6 +16,7 @@ import type {
   ReasoningModelContextLimits,
   ReasoningModelPort,
 } from "../../ports/ReasoningModelPort.js";
+import type { DynamicObservationSink } from "../../ports/knowledge/DynamicObservationSink.js";
 import type {
   IntelligenceEngineService,
   InvestigationAssessment,
@@ -325,5 +326,33 @@ export class KnowledgeClientSessionManager {
     );
     if (!bridge.ok) return bridge;
     return bridge.value.assessInvestigation(options);
+  }
+
+  /**
+   * Return an opt-in `DynamicObservationSink` strictly scoped to `connectionRef`.
+   * Returns `undefined` when no project is open on this connection (never falls
+   * back to another client's project).
+   */
+  sinkForConnection(connectionRef: object): DynamicObservationSink | undefined {
+    const bridge = this.#bridges.get(connectionRef);
+    if (bridge === undefined || !bridge.isOpen) return undefined;
+    return {
+      recordDynamicObservation: async (input) => {
+        const current = this.#bridges.get(connectionRef);
+        if (current !== bridge || !current.isOpen) {
+          return ok({
+            persisted: false,
+            evidenceId: input.evidence.evidence_id,
+            assignedModuleSha256: null,
+            persistedModuleInstances: 0,
+            skippedModuleInstances: input.modules?.length ?? 0,
+            warnings: [
+              "Knowledge project for this connection was closed before observation persistence.",
+            ],
+          });
+        }
+        return current.recordDynamicObservation(input);
+      },
+    };
   }
 }

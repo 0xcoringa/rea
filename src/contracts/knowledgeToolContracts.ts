@@ -102,6 +102,19 @@ const knowledgeContract = <
   } satisfies ToolContract<Name, typeof strictInputSchema>;
 };
 
+const cliKnowledgeContract = <
+  Name extends keyof typeof knowledgeOutputSchemas,
+  Schema extends z.ZodObject,
+>(
+  name: Name,
+  effects: ReturnType<typeof toolEffects>,
+  description: string,
+  inputSchema: Schema,
+) => ({
+  ...knowledgeContract(name, effects, description, inputSchema),
+  cli: true as const,
+});
+
 export const KNOWLEDGE_TOOL_CONTRACTS = [
   knowledgeContract(
     "open_investigation_project",
@@ -115,37 +128,37 @@ export const KNOWLEDGE_TOOL_CONTRACTS = [
     "Close the active investigation project session for the current client connection.",
     closeInvestigationProjectInputSchema,
   ),
-  knowledgeContract(
+  cliKnowledgeContract(
     "annotate_module_location",
     toolEffects({ writesFilesystem: true }),
     "Record an immutable portable annotation revision bound to observed Evidence in the active investigation project.",
     annotateModuleLocationInputSchema,
   ),
-  knowledgeContract(
+  cliKnowledgeContract(
     "list_portable_annotations",
     artifactInspectionEffects,
     "List portable annotations in the active investigation project for a module SHA-256.",
     listPortableAnnotationsInputSchema,
   ),
-  knowledgeContract(
+  cliKnowledgeContract(
     "query_investigation_graph",
     evidenceEffects,
     "Query the budgeted Knowledge Graph projection (nodes, edges, and graph_revision) for the active investigation project.",
     queryInvestigationGraphInputSchema,
   ),
-  knowledgeContract(
+  cliKnowledgeContract(
     "export_investigation_project",
     evidenceEffects,
     "Export the active investigation project as a versioned ReaInvestigationProjectArchive.",
     exportInvestigationProjectInputSchema,
   ),
-  knowledgeContract(
+  cliKnowledgeContract(
     "import_investigation_project",
     toolEffects({ writesFilesystem: true }),
     "Import a versioned ReaInvestigationProjectArchive into the active investigation project.",
     importInvestigationProjectInputSchema,
   ),
-  knowledgeContract(
+  cliKnowledgeContract(
     "assess_investigation",
     evidenceEffects,
     "Run deterministic Intelligence Engine assessment (hypotheses, contradictions, knowledge gaps, planned experiments, and priority queue) with optional fail-closed ReasoningModelPort.",

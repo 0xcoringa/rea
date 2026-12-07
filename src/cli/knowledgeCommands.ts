@@ -1,17 +1,10 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import type { Logger } from "pino";
 import { z } from "zod";
-import { logCliCommand } from "../cliLogging.js";
 import { createKnowledgeClientSessionManager } from "../composition/knowledgeProject.js";
-import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import {
-  annotateModuleLocationInputSchema,
-  assessInvestigationInputSchema,
-  exportInvestigationProjectInputSchema,
-  importInvestigationProjectInputSchema,
-  listPortableAnnotationsInputSchema,
+  KNOWLEDGE_TOOL_CONTRACTS,
   openInvestigationProjectInputSchema,
-  queryInvestigationGraphInputSchema,
 } from "../contracts/knowledgeToolContracts.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -19,7 +12,8 @@ import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js"
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ReaInvestigationProjectArchive } from "../domain/knowledge/projectArchive.js";
 import { localPathStringSchema } from "../domain/localPath.js";
-import { registerCliCommand } from "./commandRegistry.js";
+import { contractNamed } from "./contractCliDescription.js";
+import { registerContractCommand } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 
 const cliError = (error: AnalysisError): JsonValue => ({
@@ -27,14 +21,33 @@ const cliError = (error: AnalysisError): JsonValue => ({
   ...projectAnalysisError(error),
 });
 
+const dbOption = localPathStringSchema
+  .optional()
+  .describe("SQLite investigation project path");
+
 const withScopedProject = async <T>(
-  dbPath: string,
+  dbPath: string | undefined,
   projectId: string | undefined,
   fn: (
     manager: ReturnType<typeof createKnowledgeClientSessionManager>,
     connectionRef: object,
   ) => Promise<T> | T,
 ): Promise<T | JsonValue> => {
+  if (dbPath === undefined) {
+    return cliError(
+      analysisInputErrorFromIssues(
+        "open_investigation_project",
+        [
+          {
+            code: "custom",
+            path: ["db"],
+            message: "Required --db SQLite investigation project path",
+          },
+        ],
+        {},
+      ),
+    );
+  }
   const openParsed = openInvestigationProjectInputSchema.safeParse({
     db_path: dbPath,
     ...(projectId === undefined ? {} : { project_id: projectId }),
@@ -65,371 +78,280 @@ const withScopedProject = async <T>(
 };
 
 const registerAssessCommand = (cli: CliInstance, logger: Logger): void => {
-  registerCliCommand(cli, CLI_COMMANDS.assessInvestigation, {
-    description:
-      "Run deterministic Intelligence Engine assessment on a persistent investigation project",
-    options: z.object({
-      db: localPathStringSchema.describe("SQLite investigation project path"),
-      target: z.string().min(1).describe("Target SHA-256"),
-      project_id: z.string().min(1).optional().describe("Optional project ID"),
-      now_utc: z.string().min(1).optional().describe("Optional ISO timestamp"),
-      persist_revisions: z
-        .boolean()
-        .default(false)
-        .describe("Persist hypothesis revisions into SQLite."),
-      persist_synthesized: z
-        .boolean()
-        .default(false)
-        .describe("Persist synthesized hypotheses into SQLite."),
-      persist_experiments: z
-        .boolean()
-        .default(false)
-        .describe("Persist planned experiments into SQLite."),
-    }),
-    run: ({ options }) =>
-      logCliCommand(logger, CLI_COMMANDS.assessInvestigation, async () => {
-        const rawInput = {
-          target_sha256: options.target,
-          ...(options.now_utc === undefined
-            ? {}
-            : { now_utc: options.now_utc }),
-          persist_hypothesis_revisions: options.persist_revisions,
-          persist_synthesized_hypotheses: options.persist_synthesized,
-          persist_planned_experiments: options.persist_experiments,
-        };
-        const parsed = assessInvestigationInputSchema.safeParse(rawInput);
-        if (!parsed.success) {
-          return cliError(
-            analysisInputErrorFromIssues(
-              "assess_investigation",
-              parsed.error.issues,
-              rawInput,
-            ),
-          );
-        }
-        return withScopedProject(
-          options.db,
-          options.project_id,
-          async (manager, ref) => {
-            const res = await manager.assessForConnection(ref, {
-              targetSha256: parsed.data.target_sha256,
-              ...(parsed.data.now_utc === undefined
-                ? {}
-                : { nowUtc: parsed.data.now_utc }),
-              persistHypothesisRevisions:
-                parsed.data.persist_hypothesis_revisions === true,
-              persistSynthesizedHypotheses:
-                parsed.data.persist_synthesized_hypotheses === true,
-              persistPlannedExperiments:
-                parsed.data.persist_planned_experiments === true,
-            });
-            return res.ok
-              ? (res.value as unknown as JsonValue)
-              : cliError(res.error);
-          },
-        );
-      }),
-  });
-};
-
-const registerQueryGraphCommand = (cli: CliInstance, logger: Logger): void => {
-  registerCliCommand(cli, CLI_COMMANDS.queryInvestigationGraph, {
-    description:
-      "Query nodes and edges from a persistent SQLite investigation project",
-    options: z.object({
-      db: localPathStringSchema.describe("SQLite investigation project path"),
-      module: z.string().optional().describe("Filter by module SHA-256"),
-      node_type: z.string().optional().describe("Filter by graph node type"),
-      edge_type: z.string().optional().describe("Filter by graph edge type"),
-      detail: z
-        .enum(["summary", "complete"])
-        .optional()
-        .describe("Projection detail level: summary or complete."),
-      node_offset: z
-        .number()
-        .int()
-        .nonnegative()
-        .optional()
-        .describe("Pagination offset for graph nodes."),
-      edge_offset: z
-        .number()
-        .int()
-        .nonnegative()
-        .optional()
-        .describe("Pagination offset for graph edges."),
-    }),
-    run: ({ options }) =>
-      logCliCommand(logger, CLI_COMMANDS.queryInvestigationGraph, async () => {
-        const rawInput = {
-          ...(options.module === undefined
-            ? {}
-            : { module_sha256: options.module }),
-          ...(options.node_type === undefined
-            ? {}
-            : { node_type: options.node_type }),
-          ...(options.edge_type === undefined
-            ? {}
-            : { edge_type: options.edge_type }),
-          ...(options.detail === undefined ? {} : { detail: options.detail }),
-          ...(options.node_offset === undefined
-            ? {}
-            : { node_offset: options.node_offset }),
-          ...(options.edge_offset === undefined
-            ? {}
-            : { edge_offset: options.edge_offset }),
-        };
-        const parsed = queryInvestigationGraphInputSchema.safeParse(rawInput);
-        if (!parsed.success) {
-          return cliError(
-            analysisInputErrorFromIssues(
-              "query_investigation_graph",
-              parsed.error.issues,
-              rawInput,
-            ),
-          );
-        }
-        return withScopedProject(options.db, undefined, (manager, ref) => {
-          const res = manager.queryGraphForConnection(
-            ref,
-            {
-              ...(parsed.data.module_sha256 === undefined
-                ? {}
-                : { module_sha256: parsed.data.module_sha256 }),
-              ...(parsed.data.node_type === undefined
-                ? {}
-                : { node_type: parsed.data.node_type }),
-              ...(parsed.data.edge_type === undefined
-                ? {}
-                : { edge_type: parsed.data.edge_type }),
-              ...(parsed.data.node_offset === undefined
-                ? {}
-                : { node_offset: parsed.data.node_offset }),
-              ...(parsed.data.edge_offset === undefined
-                ? {}
-                : { edge_offset: parsed.data.edge_offset }),
-            },
-            parsed.data.detail === undefined
-              ? {}
-              : { detail: parsed.data.detail },
-          );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(KNOWLEDGE_TOOL_CONTRACTS, "assess_investigation"),
+    {
+      description:
+        "Run deterministic Intelligence Engine assessment on a persistent investigation project",
+      fields: {
+        target_sha256: {
+          name: "target",
+          description: "Target SHA-256",
+        },
+        now_utc: { name: "now_utc", description: "Optional ISO timestamp" },
+        persist_hypothesis_revisions: {
+          name: "persist_revisions",
+          description: "Persist hypothesis revisions into SQLite.",
+        },
+        persist_synthesized_hypotheses: {
+          name: "persist_synthesized",
+          description: "Persist synthesized hypotheses into SQLite.",
+        },
+        persist_planned_experiments: {
+          name: "persist_experiments",
+          description: "Persist planned experiments into SQLite.",
+        },
+      },
+      cliOptions: {
+        db: dbOption,
+        project_id: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional project ID"),
+      },
+    },
+    (input, { cliOptions }) =>
+      withScopedProject(
+        cliOptions.db,
+        cliOptions.project_id,
+        async (manager, ref) => {
+          const res = await manager.assessForConnection(ref, {
+            targetSha256: input.target_sha256,
+            ...(input.now_utc === undefined ? {} : { nowUtc: input.now_utc }),
+            persistHypothesisRevisions:
+              input.persist_hypothesis_revisions === true,
+            persistSynthesizedHypotheses:
+              input.persist_synthesized_hypotheses === true,
+            persistPlannedExperiments:
+              input.persist_planned_experiments === true,
+          });
           return res.ok
             ? (res.value as unknown as JsonValue)
             : cliError(res.error);
-        });
+        },
+      ),
+  );
+};
+
+const registerQueryGraphCommand = (cli: CliInstance, logger: Logger): void => {
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(KNOWLEDGE_TOOL_CONTRACTS, "query_investigation_graph"),
+    {
+      description:
+        "Query nodes and edges from a persistent SQLite investigation project",
+      jsonText: ["cursor"],
+      fields: {
+        module_sha256: {
+          name: "module",
+          description: "Filter by module SHA-256",
+        },
+        node_type: { description: "Filter by graph node type" },
+        edge_type: { description: "Filter by graph edge type" },
+        minimum_epistemic_tier: {
+          description: "Filter by minimum epistemic tier.",
+        },
+        entity_kind: {
+          description: "Filter by entity kind: nodes, edges, or both.",
+        },
+        detail: {
+          description: "Projection detail level: summary or complete.",
+        },
+        node_offset: { description: "Pagination offset for graph nodes." },
+        edge_offset: { description: "Pagination offset for graph edges." },
+        cursor: { description: "Optional pagination cursor JSON." },
+      },
+      cliOptions: { db: dbOption },
+    },
+    (input, { cliOptions }) =>
+      withScopedProject(cliOptions.db, undefined, (manager, ref) => {
+        const res = manager.queryGraphForConnection(
+          ref,
+          {
+            ...(input.module_sha256 === undefined
+              ? {}
+              : { module_sha256: input.module_sha256 }),
+            ...(input.node_type === undefined
+              ? {}
+              : { node_type: input.node_type }),
+            ...(input.edge_type === undefined
+              ? {}
+              : { edge_type: input.edge_type }),
+            ...(input.minimum_epistemic_tier === undefined
+              ? {}
+              : { minimum_epistemic_tier: input.minimum_epistemic_tier }),
+            ...(input.entity_kind === undefined
+              ? {}
+              : { entity_kind: input.entity_kind }),
+            ...(input.node_offset === undefined
+              ? {}
+              : { node_offset: input.node_offset }),
+            ...(input.edge_offset === undefined
+              ? {}
+              : { edge_offset: input.edge_offset }),
+            ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+          },
+          input.detail === undefined ? {} : { detail: input.detail },
+        );
+        return res.ok
+          ? (res.value as unknown as JsonValue)
+          : cliError(res.error);
       }),
-  });
+  );
 };
 
 const registerListAnnotationsCommand = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
-  registerCliCommand(cli, CLI_COMMANDS.listPortableAnnotations, {
-    description:
-      "List portable annotations for a module in an investigation project",
-    options: z.object({
-      db: localPathStringSchema.describe("SQLite investigation project path"),
-      module: z.string().min(1).describe("Module SHA-256"),
-      rva: z.string().optional().describe("Filter by RVA"),
-      kind: z.string().optional().describe("Filter by annotation kind"),
-    }),
-    run: ({ options }) =>
-      logCliCommand(logger, CLI_COMMANDS.listPortableAnnotations, async () => {
-        const rawInput = {
-          module_sha256: options.module,
-          ...(options.rva === undefined ? {} : { rva: options.rva }),
-          ...(options.kind === undefined ? {} : { kind: options.kind }),
-        };
-        const parsed = listPortableAnnotationsInputSchema.safeParse(rawInput);
-        if (!parsed.success) {
-          return cliError(
-            analysisInputErrorFromIssues(
-              "list_portable_annotations",
-              parsed.error.issues,
-              rawInput,
-            ),
-          );
-        }
-        return withScopedProject(options.db, undefined, (manager, ref) => {
-          const res = manager.listAnnotationsForConnection(ref, {
-            module_sha256: parsed.data.module_sha256,
-            ...(parsed.data.rva === undefined ? {} : { rva: parsed.data.rva }),
-            ...(parsed.data.kind === undefined
-              ? {}
-              : { kind: parsed.data.kind }),
-          });
-          return res.ok
-            ? ({ annotations: res.value } as unknown as JsonValue)
-            : cliError(res.error);
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(KNOWLEDGE_TOOL_CONTRACTS, "list_portable_annotations"),
+    {
+      description:
+        "List portable annotations for a module in an investigation project",
+      fields: {
+        module_sha256: {
+          name: "module",
+          description: "Module SHA-256",
+        },
+        rva: { description: "Filter by RVA" },
+        kind: { description: "Filter by annotation kind" },
+      },
+      cliOptions: { db: dbOption },
+    },
+    (input, { cliOptions }) =>
+      withScopedProject(cliOptions.db, undefined, (manager, ref) => {
+        const res = manager.listAnnotationsForConnection(ref, {
+          module_sha256: input.module_sha256,
+          ...(input.rva === undefined ? {} : { rva: input.rva }),
+          ...(input.kind === undefined ? {} : { kind: input.kind }),
         });
+        return res.ok
+          ? ({ annotations: res.value } as unknown as JsonValue)
+          : cliError(res.error);
       }),
-  });
+  );
 };
 
 const registerAnnotateCommand = (cli: CliInstance, logger: Logger): void => {
-  registerCliCommand(cli, CLI_COMMANDS.annotateModuleLocation, {
-    description:
-      "Record an immutable portable annotation bound to observed Evidence",
-    options: z.object({
-      db: localPathStringSchema.describe("SQLite investigation project path"),
-      module: z.string().min(1).describe("Module SHA-256"),
-      rva: z.string().min(1).describe("Target RVA"),
-      kind: z.string().min(1).describe("Annotation kind"),
-      payload: z.string().min(1).describe("JSON payload object"),
-      evidence: z.array(z.string()).min(1).describe("Source Evidence IDs"),
-      reason: z
-        .string()
-        .optional()
-        .describe("Optional human-readable rationale for the annotation."),
-    }),
-    run: ({ options }) =>
-      logCliCommand(logger, CLI_COMMANDS.annotateModuleLocation, async () => {
-        let parsedPayload: unknown;
-        try {
-          parsedPayload = JSON.parse(options.payload);
-        } catch {
-          return cliError(
-            analysisInputErrorFromIssues(
-              "annotate_module_location",
-              [
-                {
-                  code: "custom",
-                  path: ["payload"],
-                  message: "Expected valid JSON object for --payload",
-                },
-              ],
-              { payload: options.payload },
-            ),
-          );
-        }
-        const rawInput = {
-          module_sha256: options.module,
-          rva: options.rva,
-          kind: options.kind,
-          payload: parsedPayload,
-          source_evidence_ids: options.evidence,
-          ...(options.reason === undefined ? {} : { reason: options.reason }),
-        };
-        const parsed = annotateModuleLocationInputSchema.safeParse(rawInput);
-        if (!parsed.success) {
-          return cliError(
-            analysisInputErrorFromIssues(
-              "annotate_module_location",
-              parsed.error.issues,
-              rawInput,
-            ),
-          );
-        }
-        return withScopedProject(options.db, undefined, (manager, ref) => {
-          const res = manager.annotateForConnection(ref, {
-            module_sha256: parsed.data.module_sha256,
-            rva: parsed.data.rva,
-            kind: parsed.data.kind,
-            payload: parsed.data.payload,
-            source_evidence_ids: parsed.data.source_evidence_ids,
-            ...(parsed.data.reason === undefined
-              ? {}
-              : { reason: parsed.data.reason }),
-          });
-          return res.ok
-            ? (res.value as unknown as JsonValue)
-            : cliError(res.error);
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(KNOWLEDGE_TOOL_CONTRACTS, "annotate_module_location"),
+    {
+      description:
+        "Record an immutable portable annotation bound to observed Evidence",
+      jsonText: ["payload"],
+      fields: {
+        module_sha256: {
+          name: "module",
+          description: "Module SHA-256",
+        },
+        rva: { description: "Target RVA" },
+        kind: { description: "Annotation kind" },
+        payload: { description: "JSON payload object" },
+        source_evidence_ids: {
+          name: "evidence",
+          description: "Source Evidence IDs",
+        },
+        existing_annotation_id: {
+          description: "Optional existing annotation ID to supersede",
+        },
+        reason: {
+          description: "Optional human-readable rationale for the annotation.",
+        },
+      },
+      cliOptions: { db: dbOption },
+    },
+    (input, { cliOptions }) =>
+      withScopedProject(cliOptions.db, undefined, (manager, ref) => {
+        const res = manager.annotateForConnection(ref, {
+          module_sha256: input.module_sha256,
+          rva: input.rva,
+          kind: input.kind,
+          payload: input.payload,
+          source_evidence_ids: input.source_evidence_ids,
+          ...(input.existing_annotation_id === undefined
+            ? {}
+            : { existing_annotation_id: input.existing_annotation_id }),
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
         });
+        return res.ok
+          ? (res.value as unknown as JsonValue)
+          : cliError(res.error);
       }),
-  });
+  );
 };
 
 const registerArchiveCommands = (cli: CliInstance, logger: Logger): void => {
-  registerCliCommand(cli, CLI_COMMANDS.exportInvestigationProject, {
-    description: "Export a persistent investigation project archive",
-    options: z.object({
-      db: localPathStringSchema.describe("SQLite investigation project path"),
-      output: localPathStringSchema.optional().describe("Output JSON path"),
-      exported_at_utc: z
-        .string()
-        .optional()
-        .describe("Optional explicit UTC export timestamp."),
-    }),
-    run: ({ options }) =>
-      logCliCommand(
-        logger,
-        CLI_COMMANDS.exportInvestigationProject,
-        async () => {
-          const parsed = exportInvestigationProjectInputSchema.safeParse(
-            options.exported_at_utc === undefined
-              ? {}
-              : { exported_at_utc: options.exported_at_utc },
-          );
-          if (!parsed.success) {
-            return cliError(
-              analysisInputErrorFromIssues(
-                "export_investigation_project",
-                parsed.error.issues,
-                options,
-              ),
-            );
-          }
-          return withScopedProject(
-            options.db,
-            undefined,
-            async (manager, ref) => {
-              const res = manager.exportArchiveForConnection(
-                ref,
-                parsed.data.exported_at_utc,
-              );
-              if (!res.ok) return cliError(res.error);
-              if (options.output !== undefined) {
-                await writeFile(
-                  options.output,
-                  JSON.stringify(res.value, null, 2),
-                  "utf8",
-                );
-              }
-              return res.value as unknown as JsonValue;
-            },
-          );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(KNOWLEDGE_TOOL_CONTRACTS, "export_investigation_project"),
+    {
+      description: "Export a persistent investigation project archive",
+      fields: {
+        exported_at_utc: {
+          description: "Optional explicit UTC export timestamp.",
         },
-      ),
-  });
+      },
+      cliOptions: {
+        db: dbOption,
+        output: localPathStringSchema.optional().describe("Output JSON path"),
+      },
+    },
+    (input, { cliOptions }) =>
+      withScopedProject(cliOptions.db, undefined, async (manager, ref) => {
+        const res = manager.exportArchiveForConnection(
+          ref,
+          input.exported_at_utc,
+        );
+        if (!res.ok) return cliError(res.error);
+        if (cliOptions.output !== undefined) {
+          await writeFile(
+            cliOptions.output,
+            JSON.stringify(res.value, null, 2),
+            "utf8",
+          );
+        }
+        return res.value as unknown as JsonValue;
+      }),
+  );
 
-  registerCliCommand(cli, CLI_COMMANDS.importInvestigationProject, {
-    description: "Import an investigation project archive JSON into SQLite",
-    options: z.object({
-      db: localPathStringSchema.describe("SQLite investigation project path"),
-      input: localPathStringSchema.describe("Archive JSON path"),
-    }),
-    run: ({ options }) =>
-      logCliCommand(
-        logger,
-        CLI_COMMANDS.importInvestigationProject,
-        async () => {
-          const archive = JSON.parse(
-            await readFile(options.input, "utf8"),
-          ) as unknown;
-          const parsed = importInvestigationProjectInputSchema.safeParse({
-            archive,
-          });
-          if (!parsed.success) {
-            return cliError(
-              analysisInputErrorFromIssues(
-                "import_investigation_project",
-                parsed.error.issues,
-                { input: options.input },
-              ),
-            );
-          }
-          return withScopedProject(options.db, undefined, (manager, ref) => {
-            const res = manager.importArchiveForConnection(
-              ref,
-              parsed.data.archive as unknown as ReaInvestigationProjectArchive,
-            );
-            return res.ok
-              ? ({ imported: true } as JsonValue)
-              : cliError(res.error);
-          });
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(KNOWLEDGE_TOOL_CONTRACTS, "import_investigation_project"),
+    {
+      description: "Import an investigation project archive JSON into SQLite",
+      jsonInputs: {
+        archive: "input must be inline JSON or a JSON file path",
+      },
+      fields: {
+        archive: {
+          name: "input",
+          description: "Archive JSON path or inline JSON",
         },
-      ),
-  });
+      },
+      cliOptions: {
+        db: dbOption,
+      },
+    },
+    (input, { cliOptions }) =>
+      withScopedProject(cliOptions.db, undefined, (manager, ref) => {
+        const res = manager.importArchiveForConnection(
+          ref,
+          input.archive as unknown as ReaInvestigationProjectArchive,
+        );
+        return res.ok ? ({ imported: true } as JsonValue) : cliError(res.error);
+      }),
+  );
 };
 
 /** Register Knowledge Engine and Intelligence Engine CLI commands. */

@@ -75,7 +75,7 @@ it("CLI executes assess-investigation, query-investigation-graph, list-portable-
     "--json",
   ]);
   const invalidJson = JSON.parse(invalid.out) as Record<string, unknown>;
-  expect(invalidJson.error).toBe("Analysis failed");
+  expect(invalidJson.code).toBe("VALIDATION_ERROR");
 
   // 3. query-investigation-graph
   const graph = await runServe(cli, [

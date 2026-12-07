@@ -1,9 +1,10 @@
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 import { createKnowledgeClientSessionManager } from "../../../src/composition/knowledgeProject.js";
-import { ok } from "../../../src/domain/result.js";
+import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
+import { err, ok } from "../../../src/domain/result.js";
+import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
 import type { ReasoningModelPort } from "../../../src/ports/ReasoningModelPort.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -42,13 +43,17 @@ const parseToolJson = (result: { readonly structuredContent?: unknown }) => {
   return (envelope?.result ?? envelope) as Record<string, unknown>;
 };
 
+const createFixedAnalysisPort = (): AnalysisOperationPort => ({
+  execute: async (operation) => err(new AnalysisInputError(operation)),
+});
+
 it("createServer registers Knowledge/Intelligence MCP tools and enforces strict per-client isolation across two simultaneous clients", async () => {
   const dir = await createTestTempDirectory("rea-m34b-mcp-");
   const sharedManager = createKnowledgeClientSessionManager("mcp");
 
   const source = {
-    kind: "analysis" as const,
-    analysis: new InvestigationRecords(),
+    kind: "fixed" as const,
+    analysis: createFixedAnalysisPort(),
   };
   const serverA = createServer(source, {
     knowledgeManager: sharedManager,
@@ -178,7 +183,7 @@ it("MCP assess_investigation supports optional ReasoningModelPort without factua
   };
 
   const server = createServer(
-    { kind: "analysis", analysis: new InvestigationRecords() },
+    { kind: "fixed", analysis: createFixedAnalysisPort() },
     {
       reasoningModel: model,
       environment: { REA_MCP_TOOL_FAMILIES: "session" },

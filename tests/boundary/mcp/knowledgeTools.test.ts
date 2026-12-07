@@ -64,7 +64,7 @@ describe("M2.4 Scenario #6: MCP client isolation & session_capability_token auth
         operation: "close_investigation_project",
         connectionRef: connA,
         sessionId: openA.value.session_id,
-        overrideToken: oldTokenA,
+        ...(oldTokenA === undefined ? {} : { overrideToken: oldTokenA }),
       }).ok,
     ).toBe(false);
 

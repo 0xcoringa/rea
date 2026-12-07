@@ -23,16 +23,12 @@ const runServe = async (
   args: readonly string[],
 ) => {
   let out = "";
-  let errOut = "";
   await cli.serve(args, {
     stdout: (text: string) => {
       out += text;
     },
-    stderr: (text: string) => {
-      errOut += text;
-    },
   });
-  return { out, errOut };
+  return { out };
 };
 
 it("registers Knowledge/Intelligence CLI commands in CLI registration order and discovers them via --help", async () => {

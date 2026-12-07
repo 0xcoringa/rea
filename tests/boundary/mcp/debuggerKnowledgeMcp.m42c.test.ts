@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 import { KnowledgeClientSessionManager } from "../../../src/application/knowledge/KnowledgeClientSessionManager.js";
 import { createSqliteProjectStoreFactory } from "../../../src/composition/knowledgeProject.js";
-import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  AnalysisOutputError,
+} from "../../../src/domain/analysisErrorCore.js";
+import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
@@ -173,6 +176,10 @@ const createFakeRizinManager = (tag: string) => {
   return { manager, closeSpy };
 };
 
+const createFixedAnalysisPort = (): AnalysisOperationPort => ({
+  execute: async (operation) => err(new AnalysisInputError(operation)),
+});
+
 it("M4.2c MCP isolation: isolates GDB and Rizin observations across two simultaneous MCP connections", async () => {
   const dir = await createTestTempDirectory("rea-m42c-mcp-");
   const dbA = join(dir, "mcp-a.sqlite");
@@ -194,7 +201,7 @@ it("M4.2c MCP isolation: isolates GDB and Rizin observations across two simultan
     REA_RIZIN_COMMAND: process.execPath,
   };
   const serverA = createServer(
-    { kind: "analysis", analysis: new InvestigationRecords() },
+    { kind: "fixed", analysis: createFixedAnalysisPort() },
     {
       gdbSessions: gdbA.manager,
       rizinDebugSessions: rzA.manager,
@@ -205,7 +212,7 @@ it("M4.2c MCP isolation: isolates GDB and Rizin observations across two simultan
     },
   );
   const serverB = createServer(
-    { kind: "analysis", analysis: new InvestigationRecords() },
+    { kind: "fixed", analysis: createFixedAnalysisPort() },
     {
       gdbSessions: gdbB.manager,
       rizinDebugSessions: rzB.manager,

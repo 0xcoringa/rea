@@ -8,7 +8,7 @@ import { createSqliteProjectStoreFactory } from "../../src/composition/knowledge
 import { createHypothesis } from "../../src/domain/knowledge/hypothesis.js";
 import { createAnalysisProfile } from "../../src/domain/analysisProfile.js";
 import { ok } from "../../src/domain/result.js";
-import type { AnalysisProvider } from "../../src/ports/AnalysisProvider.js";
+import type { AnalysisProviderCandidate } from "../../src/ports/AnalysisProvider.js";
 import {
   availableFixtureProvider,
   createFixtureProviderIdentity,
@@ -17,7 +17,7 @@ import {
 } from "../fixtures/analysisExecution.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-const createFakePeProvider = (): AnalysisProvider => {
+const createFakePeProvider = (): AnalysisProviderCandidate => {
   const identity = createFixtureProviderIdentity();
   return {
     identity: () => identity,

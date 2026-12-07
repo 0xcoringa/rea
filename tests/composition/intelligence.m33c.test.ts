@@ -11,13 +11,15 @@ import { createEvidence } from "../../src/domain/evidence.js";
 import { createHypothesis } from "../../src/domain/knowledge/hypothesis.js";
 import { moduleIdentitySchema } from "../../src/domain/knowledge/moduleCoordinates.js";
 import { err, ok } from "../../src/domain/result.js";
-import type { AnalysisProvider } from "../../src/ports/AnalysisProvider.js";
+import {
+  createAnalysisExecution,
+  type AnalysisProviderCandidate,
+} from "../../src/ports/AnalysisProvider.js";
 import type { ReasoningModelPort } from "../../src/ports/ReasoningModelPort.js";
 import { SqliteInvestigationProjectStore } from "../../src/sqlite/SqliteInvestigationProjectStore.js";
 import {
   availableFixtureProvider,
   createFixtureProviderIdentity,
-  observed,
   supportedFixtureTarget,
 } from "../fixtures/analysisExecution.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -25,7 +27,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 const createProviderWithCounter = (
   executeCalls: string[],
   resultPayload: Record<string, unknown> = { passed: true },
-): AnalysisProvider => {
+): AnalysisProviderCandidate => {
   const identity = createFixtureProviderIdentity();
   return {
     identity: () => identity,
@@ -59,9 +61,11 @@ const createProviderWithCounter = (
     createClient: () => ({
       execute: async (operation) => {
         executeCalls.push(operation);
-        return observed(resultPayload, {
-          locations: [{ kind: "address", address: "0x1000" }],
-        });
+        return ok(
+          createAnalysisExecution(resultPayload, identity, {
+            locations: [{ kind: "address", address: "0x1000" }],
+          }),
+        );
       },
       close: async () => ok(null),
     }),

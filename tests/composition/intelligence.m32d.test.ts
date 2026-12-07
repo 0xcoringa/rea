@@ -19,7 +19,7 @@ const TARGET = {
   path: "C:\\fixtures\\sample.exe",
   sha256: SHA,
   format: "pe" as const,
-  architecture: "x86_64",
+  architecture: "x86_64" as const,
 };
 const GHIDRA = {
   id: "ghidra",
@@ -190,7 +190,13 @@ it("ReasoningModelValidator enforces fail-closed target/module/reference checks,
       modelId: "test-model",
       modelVersion: "1.0",
       async propose() {
-        return err(new AnalysisCapabilityUnavailableError("Model unavailable"));
+        return err(
+          new AnalysisCapabilityUnavailableError(
+            "reasoning_model",
+            "propose",
+            "Model unavailable",
+          ),
+        );
       },
     };
 

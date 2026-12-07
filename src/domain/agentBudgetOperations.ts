@@ -53,6 +53,7 @@ export const AGENT_BUDGET_OPERATIONS = [
   "procedure_callers",
   "procedure_pseudo_code",
   "procedure_references",
+  "query_investigation_graph",
   "resolve_containing_procedure",
   "search_procedures",
   "search_strings",

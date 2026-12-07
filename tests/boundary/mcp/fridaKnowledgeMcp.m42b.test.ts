@@ -83,7 +83,7 @@ it("M4.2b MCP isolation: isolates Frida observations across two simultaneous MCP
     {
       fridaInstrumentation: createMockPort("A"),
       knowledgeManager,
-      environment: { REA_MCP_TOOL_FAMILIES: "session,frida" },
+      environment: { REA_MCP_TOOL_FAMILIES: "session,frida,knowledge" },
     },
   );
   const serverB = createServer(
@@ -91,7 +91,7 @@ it("M4.2b MCP isolation: isolates Frida observations across two simultaneous MCP
     {
       fridaInstrumentation: createMockPort("B"),
       knowledgeManager,
-      environment: { REA_MCP_TOOL_FAMILIES: "session,frida" },
+      environment: { REA_MCP_TOOL_FAMILIES: "session,frida,knowledge" },
     },
   );
   const clientA = await mcp.connect(serverA);

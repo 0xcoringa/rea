@@ -208,7 +208,7 @@ it("M4.2c MCP isolation: isolates GDB and Rizin observations across two simultan
       knowledgeManager,
       host: linuxHost,
       providerEnvironment,
-      environment: { REA_MCP_TOOL_FAMILIES: "session,native" },
+      environment: { REA_MCP_TOOL_FAMILIES: "session,native,knowledge" },
     },
   );
   const serverB = createServer(
@@ -219,7 +219,7 @@ it("M4.2c MCP isolation: isolates GDB and Rizin observations across two simultan
       knowledgeManager,
       host: linuxHost,
       providerEnvironment,
-      environment: { REA_MCP_TOOL_FAMILIES: "session,native" },
+      environment: { REA_MCP_TOOL_FAMILIES: "session,native,knowledge" },
     },
   );
 

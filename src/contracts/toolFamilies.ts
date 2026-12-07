@@ -155,10 +155,12 @@ export const TOOL_FAMILY_DEFINITIONS = [
   {
     id: "session",
     surface: "session",
-    contracts: [
-      ...TOOL_CONTRACT_GROUPS.SESSION_TOOL_CONTRACTS,
-      ...TOOL_CONTRACT_GROUPS.KNOWLEDGE_TOOL_CONTRACTS,
-    ],
+    contracts: TOOL_CONTRACT_GROUPS.SESSION_TOOL_CONTRACTS,
+  },
+  {
+    id: "knowledge",
+    surface: "knowledge",
+    contracts: TOOL_CONTRACT_GROUPS.KNOWLEDGE_TOOL_CONTRACTS,
   },
 ] as const satisfies readonly ToolFamilyDefinition[];
 

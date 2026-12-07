@@ -376,7 +376,8 @@ const CLI_FAMILY_REGISTRATIONS: {
     "webSourceLocation",
     "application",
   ],
-  session: ["nativeFunctionMatching", "knowledge"],
+  session: ["nativeFunctionMatching"],
+  knowledge: ["knowledge"],
 };
 
 /** Registration order: setup, then each family in catalog order. */

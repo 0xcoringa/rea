@@ -34,7 +34,7 @@ it("registers KNOWLEDGE_TOOL_CONTRACTS (including assess_investigation) in TOOL_
   for (const contract of KNOWLEDGE_TOOL_CONTRACTS) {
     expect(TOOL_CONTRACTS.some((c) => c.name === contract.name)).toBe(true);
     expect(toolContract(contract.name).name).toBe(contract.name);
-    expect(toolFamilyId(contract.name)).toBe("session");
+    expect(toolFamilyId(contract.name)).toBe("knowledge");
     expect(
       knowledgeOutputSchemas[
         contract.name as keyof typeof knowledgeOutputSchemas

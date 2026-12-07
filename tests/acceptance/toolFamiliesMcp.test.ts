@@ -51,3 +51,27 @@ it.each([
     ).rejects.toThrow(/disabled/u);
   },
 );
+
+it("advertises and registers KNOWLEDGE_TOOL_CONTRACTS when knowledge family is explicitly enabled", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "session,knowledge",
+  });
+  const names = (await client.listTools()).tools.map(({ name }) => name).sort();
+  expect(names).toEqual(
+    [
+      ...TOOL_CONTRACT_GROUPS.SESSION_TOOL_CONTRACTS,
+      ...TOOL_CONTRACT_GROUPS.KNOWLEDGE_TOOL_CONTRACTS,
+    ]
+      .map(({ name }) => name)
+      .sort(),
+  );
+  const reply = await call("binary_session", {});
+  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+  const status = toolContract("binary_session").outputSchema.parse(
+    reply.structuredContent,
+  ).result;
+  expect(status.server_identity.catalog.counts.mcp_tools).toBe(names.length);
+  expect(
+    status.tool_availability.groups.flatMap(({ names }) => names).sort(),
+  ).toEqual(names);
+});

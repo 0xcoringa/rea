@@ -57,11 +57,11 @@ it("createServer registers Knowledge/Intelligence MCP tools and enforces strict 
   };
   const serverA = createServer(source, {
     knowledgeManager: sharedManager,
-    environment: { REA_MCP_TOOL_FAMILIES: "session" },
+    environment: { REA_MCP_TOOL_FAMILIES: "knowledge" },
   });
   const serverB = createServer(source, {
     knowledgeManager: sharedManager,
-    environment: { REA_MCP_TOOL_FAMILIES: "session" },
+    environment: { REA_MCP_TOOL_FAMILIES: "knowledge" },
   });
 
   const connA = await connectClientToServer(serverA, "client-A");
@@ -186,7 +186,7 @@ it("MCP assess_investigation supports optional ReasoningModelPort without factua
     { kind: "fixed", analysis: createFixedAnalysisPort() },
     {
       reasoningModel: model,
-      environment: { REA_MCP_TOOL_FAMILIES: "session" },
+      environment: { REA_MCP_TOOL_FAMILIES: "knowledge" },
     },
   );
   const conn = await connectClientToServer(server, "client-model");

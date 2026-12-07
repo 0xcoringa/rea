@@ -610,16 +610,6 @@ export const createServer = (
       );
     },
     session: () => {
-      registerServiceTools(
-        server,
-        {
-          knowledge: {
-            manager: knowledgeManager,
-            connectionRef: server,
-          },
-        },
-        { logger: toolLogger },
-      );
       if (session === undefined) return;
       registerSessionTools(server, session, toolLogger, {
         environment,
@@ -632,6 +622,18 @@ export const createServer = (
         ...capabilities.probes,
         startedAt,
       });
+    },
+    knowledge: () => {
+      registerServiceTools(
+        server,
+        {
+          knowledge: {
+            manager: knowledgeManager,
+            connectionRef: server,
+          },
+        },
+        { logger: toolLogger },
+      );
     },
   });
   registerGuidedPrompts(server, analysis, session);

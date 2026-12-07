@@ -10,8 +10,6 @@ export const MODULE_ROLES = [
   "unknown",
 ] as const;
 
-export type ModuleRole = (typeof MODULE_ROLES)[number];
-
 export const MODULE_INSTANCE_STATES = [
   "loaded",
   "unloaded",

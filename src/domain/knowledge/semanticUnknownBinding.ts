@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { digestSchema, prefixedDigestSchema } from "../digests.js";
+import { prefixedDigestSchema } from "../digests.js";
 import type { Evidence } from "../evidence.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import type { ResidualUnknown } from "../residualUnknown.js";
@@ -18,8 +18,6 @@ export const VERIFICATION_MODES = [
   "analyst_attested_with_evidence",
 ] as const;
 
-export type VerificationMode = (typeof VERIFICATION_MODES)[number];
-
 export const SEMANTIC_BINDING_STATUSES = [
   "verified_match",
   "attested_unverified_predicate",
@@ -29,8 +27,6 @@ export const SEMANTIC_BINDING_STATUSES = [
   "predicate_failed",
   "unassessed",
 ] as const;
-
-export type SemanticBindingStatus = (typeof SEMANTIC_BINDING_STATUSES)[number];
 
 export const semanticUnknownBindingSchema = z.strictObject({
   unknown_id: prefixedDigestSchema("unk"),
@@ -414,5 +410,3 @@ export const evaluateSemanticUnknownBinding = (
     rationale: `Structured predicate '${parsedPredicate.data.kind}' verified against ${String(evaluated.matchedIds.length)} qualifying evidence record(s).`,
   });
 };
-
-export const targetScopeDigestSchema = digestSchema;

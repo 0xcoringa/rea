@@ -1,9 +1,9 @@
 {
   "schemas": {
-    "input compact": "09378f40aaf4fa55",
+    "input compact": "9e9b99780ec2349e",
     "output compact": "9cda19dfa1310afa"
   },
   "patterns": {
-    "input": ["^unk_[0-9a-f]{64}$"]
+    "input": ["^ev_[0-9a-f]{64}$", "^unk_[0-9a-f]{64}$"]
   }
 }

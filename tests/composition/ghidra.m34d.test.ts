@@ -162,7 +162,6 @@ const seedHypothesisAndVerifyStore = async (
       session_id: sessionId,
       recorded_at_utc: "2026-12-06T18:01:00.000Z",
       supporting_evidence_ids: [primaryEvidenceId],
-      tags: ["m34d"],
     });
     expect(store.saveHypothesisRevision(hypothesis, revision).ok).toBe(true);
   } finally {

@@ -289,13 +289,18 @@ const evaluateAttestationFallback = (
       rationale: `Predicate kind '${predicate.kind}' is outside the supported deterministic grammar and remains unverified computationally.`,
     });
 
+  const disposition = unknown.resolution?.disposition;
+  const isNonTruthDisposition =
+    unknown.status === "resolved" &&
+    (disposition === "out-of-scope" || disposition === "withdrawn");
   const hasAttestation =
     scopeCompatibleRecords.length > 0 &&
     (unknown.status === "resolved" || hasAnalystAttestation);
+  const valid = hasAttestation || isNonTruthDisposition;
   return buildBinding(unknown, {
-    valid: hasAttestation,
+    valid,
     verification_mode: "analyst_attested_with_evidence",
-    semantic_binding_status: hasAttestation
+    semantic_binding_status: valid
       ? "attested_unverified_predicate"
       : "unassessed",
     computational_truth_verified: false,
@@ -304,7 +309,9 @@ const evaluateAttestationFallback = (
     bound_entities: [],
     rationale: hasAttestation
       ? "Analyst attestation with scope-compatible evidence; no structured predicate evaluated (computational_truth_verified remains false)."
-      : "No structured predicate or compatible attestation evidence supplied.",
+      : isNonTruthDisposition
+        ? `Unknown resolved with disposition '${disposition}'; computational truth remains unverified.`
+        : "No structured predicate or compatible attestation evidence supplied.",
   });
 };
 

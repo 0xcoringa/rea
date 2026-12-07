@@ -435,6 +435,91 @@ it("evaluates semantic unknown bindings deterministically and stays fail-closed 
   expect(scopeMismatch.semantic_binding_status).toBe("scope_mismatch");
 });
 
+it("treats resolved out-of-scope and withdrawn without contradictions as valid with truthVerified=false, while rejecting contradictions and unbacked verified dispositions", () => {
+  const ev = makeEvidence({});
+  const makeDispositionUnknown = (
+    question: string,
+    disposition: "out-of-scope" | "withdrawn",
+    contradictingIds: readonly string[] = [],
+  ) => {
+    const open = createResidualUnknown(
+      {
+        question,
+        domain: "native",
+        severity: "medium",
+        supporting_evidence_ids: [],
+        contradicting_evidence_ids: [],
+        required_authority: "shipped-artifact",
+        required_confidence: "observed",
+        required_environment: null,
+        recommended_probes: [],
+        relationships: [],
+      },
+      ev.evidence_id,
+      EXE_SHA,
+    );
+    return updateResidualUnknown(
+      open,
+      {
+        unknown_id: open.unknown_id,
+        expected_revision: 1,
+        status: "resolved",
+        severity: "medium",
+        supporting_evidence_ids: [],
+        contradicting_evidence_ids: [...contradictingIds],
+        required_authority: "shipped-artifact",
+        required_confidence: "observed",
+        required_environment: null,
+        recommended_probes: [],
+        relationships: [],
+        resolution: {
+          disposition,
+          rationale: `Disposition ${disposition} explicitly recorded.`,
+          evidence_ids: [],
+        },
+      },
+      ev.evidence_id,
+    );
+  };
+
+  for (const disposition of ["out-of-scope", "withdrawn"] as const) {
+    const clean = makeDispositionUnknown(`Clean ${disposition}`, disposition);
+    const cleanBinding = evaluateSemanticUnknownBinding({
+      unknown: clean,
+      evidenceById: new Map(),
+    });
+    expect(cleanBinding.valid).toBe(true);
+    expect(cleanBinding.computational_truth_verified).toBe(false);
+
+    const contradicted = makeDispositionUnknown(
+      `Contradicted ${disposition}`,
+      disposition,
+      [ev.evidence_id],
+    );
+    const contradictedBinding = evaluateSemanticUnknownBinding({
+      unknown: contradicted,
+      evidenceById: new Map(),
+    });
+    expect(contradictedBinding.valid).toBe(false);
+    expect(contradictedBinding.computational_truth_verified).toBe(false);
+    expect(contradictedBinding.semantic_binding_status).toBe(
+      "predicate_failed",
+    );
+  }
+
+  const verifiedMissingEvidence = makeResolvedUnknown(
+    "Verified disposition missing evidence lookup",
+    EXE_SHA,
+    ev.evidence_id,
+  );
+  const missingBinding = evaluateSemanticUnknownBinding({
+    unknown: verifiedMissingEvidence,
+    evidenceById: new Map(),
+  });
+  expect(missingBinding.valid).toBe(false);
+  expect(missingBinding.computational_truth_verified).toBe(false);
+});
+
 it("creates, parses, and integrity-checks versioned ReaInvestigationProjectArchive wrapping EvidenceBundle v2", () => {
   const archive = createProjectArchive({
     rea_package_version: "7.0.0",

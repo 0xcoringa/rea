@@ -82,29 +82,27 @@ export const assessInvestigationInputSchema = z.strictObject({
 
 const knowledgeContract = <
   Name extends keyof typeof knowledgeOutputSchemas,
-  Schema extends z.ZodObject,
+  Schema extends z.ZodObject<z.ZodRawShape>,
 >(
   name: Name,
   effects: ReturnType<typeof toolEffects>,
   description: string,
   inputSchema: Schema,
-) => {
-  const strictInputSchema = inputSchema.strict();
-  return {
+) =>
+  ({
     name,
     ...toolContractMetadata(name, effects),
     description,
     kind: "session" as const,
     requiresActiveTarget: false,
-    inputSchema: strictInputSchema,
+    inputSchema,
     outputSchema: requireOutputSchema(knowledgeOutputSchemas, name),
-    examples: examplesFor(name, strictInputSchema),
-  } satisfies ToolContract<Name, typeof strictInputSchema>;
-};
+    examples: examplesFor(name, inputSchema),
+  }) satisfies ToolContract<Name, Schema>;
 
 const cliKnowledgeContract = <
   Name extends keyof typeof knowledgeOutputSchemas,
-  Schema extends z.ZodObject,
+  Schema extends z.ZodObject<z.ZodRawShape>,
 >(
   name: Name,
   effects: ReturnType<typeof toolEffects>,

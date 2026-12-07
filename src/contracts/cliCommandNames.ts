@@ -48,6 +48,12 @@ export const CLI_COMMANDS = Object.freeze({
   exportDesktopApplication: "export-desktop-application",
   describeDesktopApplicationTask: "describe-desktop-application-task",
   validateBrowserScenario: "validate-browser-scenario",
+  assessInvestigation: "assess-investigation",
+  queryInvestigationGraph: "query-investigation-graph",
+  listPortableAnnotations: "list-portable-annotations",
+  annotateModuleLocation: "annotate-module-location",
+  exportInvestigationProject: "export-investigation-project",
+  importInvestigationProject: "import-investigation-project",
 });
 
 /**

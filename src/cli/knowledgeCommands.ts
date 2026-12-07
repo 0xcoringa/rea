@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import { z } from "zod";
 import { logCliCommand } from "../cliLogging.js";
 import { createKnowledgeClientSessionManager } from "../composition/knowledgeProject.js";
+import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import {
   annotateModuleLocationInputSchema,
   assessInvestigationInputSchema,
@@ -64,7 +65,7 @@ const withScopedProject = async <T>(
 };
 
 const registerAssessCommand = (cli: CliInstance, logger: Logger): void => {
-  registerCliCommand(cli, "assess-investigation", {
+  registerCliCommand(cli, CLI_COMMANDS.assessInvestigation, {
     description:
       "Run deterministic Intelligence Engine assessment on a persistent investigation project",
     options: z.object({
@@ -72,12 +73,21 @@ const registerAssessCommand = (cli: CliInstance, logger: Logger): void => {
       target: z.string().min(1).describe("Target SHA-256"),
       project_id: z.string().min(1).optional().describe("Optional project ID"),
       now_utc: z.string().min(1).optional().describe("Optional ISO timestamp"),
-      persist_revisions: z.boolean().default(false),
-      persist_synthesized: z.boolean().default(false),
-      persist_experiments: z.boolean().default(false),
+      persist_revisions: z
+        .boolean()
+        .default(false)
+        .describe("Persist hypothesis revisions into SQLite."),
+      persist_synthesized: z
+        .boolean()
+        .default(false)
+        .describe("Persist synthesized hypotheses into SQLite."),
+      persist_experiments: z
+        .boolean()
+        .default(false)
+        .describe("Persist planned experiments into SQLite."),
     }),
     run: ({ options }) =>
-      logCliCommand(logger, "assess-investigation", async () => {
+      logCliCommand(logger, CLI_COMMANDS.assessInvestigation, async () => {
         const rawInput = {
           target_sha256: options.target,
           ...(options.now_utc === undefined
@@ -123,7 +133,7 @@ const registerAssessCommand = (cli: CliInstance, logger: Logger): void => {
 };
 
 const registerQueryGraphCommand = (cli: CliInstance, logger: Logger): void => {
-  registerCliCommand(cli, "query-investigation-graph", {
+  registerCliCommand(cli, CLI_COMMANDS.queryInvestigationGraph, {
     description:
       "Query nodes and edges from a persistent SQLite investigation project",
     options: z.object({
@@ -131,12 +141,25 @@ const registerQueryGraphCommand = (cli: CliInstance, logger: Logger): void => {
       module: z.string().optional().describe("Filter by module SHA-256"),
       node_type: z.string().optional().describe("Filter by graph node type"),
       edge_type: z.string().optional().describe("Filter by graph edge type"),
-      detail: z.enum(["summary", "complete"]).optional(),
-      node_offset: z.number().int().nonnegative().optional(),
-      edge_offset: z.number().int().nonnegative().optional(),
+      detail: z
+        .enum(["summary", "complete"])
+        .optional()
+        .describe("Projection detail level: summary or complete."),
+      node_offset: z
+        .number()
+        .int()
+        .nonnegative()
+        .optional()
+        .describe("Pagination offset for graph nodes."),
+      edge_offset: z
+        .number()
+        .int()
+        .nonnegative()
+        .optional()
+        .describe("Pagination offset for graph edges."),
     }),
     run: ({ options }) =>
-      logCliCommand(logger, "query-investigation-graph", async () => {
+      logCliCommand(logger, CLI_COMMANDS.queryInvestigationGraph, async () => {
         const rawInput = {
           ...(options.module === undefined
             ? {}
@@ -201,7 +224,7 @@ const registerListAnnotationsCommand = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
-  registerCliCommand(cli, "list-portable-annotations", {
+  registerCliCommand(cli, CLI_COMMANDS.listPortableAnnotations, {
     description:
       "List portable annotations for a module in an investigation project",
     options: z.object({
@@ -211,7 +234,7 @@ const registerListAnnotationsCommand = (
       kind: z.string().optional().describe("Filter by annotation kind"),
     }),
     run: ({ options }) =>
-      logCliCommand(logger, "list-portable-annotations", async () => {
+      logCliCommand(logger, CLI_COMMANDS.listPortableAnnotations, async () => {
         const rawInput = {
           module_sha256: options.module,
           ...(options.rva === undefined ? {} : { rva: options.rva }),
@@ -244,7 +267,7 @@ const registerListAnnotationsCommand = (
 };
 
 const registerAnnotateCommand = (cli: CliInstance, logger: Logger): void => {
-  registerCliCommand(cli, "annotate-module-location", {
+  registerCliCommand(cli, CLI_COMMANDS.annotateModuleLocation, {
     description:
       "Record an immutable portable annotation bound to observed Evidence",
     options: z.object({
@@ -254,10 +277,13 @@ const registerAnnotateCommand = (cli: CliInstance, logger: Logger): void => {
       kind: z.string().min(1).describe("Annotation kind"),
       payload: z.string().min(1).describe("JSON payload object"),
       evidence: z.array(z.string()).min(1).describe("Source Evidence IDs"),
-      reason: z.string().optional(),
+      reason: z
+        .string()
+        .optional()
+        .describe("Optional human-readable rationale for the annotation."),
     }),
     run: ({ options }) =>
-      logCliCommand(logger, "annotate-module-location", async () => {
+      logCliCommand(logger, CLI_COMMANDS.annotateModuleLocation, async () => {
         let parsedPayload: unknown;
         try {
           parsedPayload = JSON.parse(options.payload);
@@ -314,84 +340,95 @@ const registerAnnotateCommand = (cli: CliInstance, logger: Logger): void => {
 };
 
 const registerArchiveCommands = (cli: CliInstance, logger: Logger): void => {
-  registerCliCommand(cli, "export-investigation-project", {
+  registerCliCommand(cli, CLI_COMMANDS.exportInvestigationProject, {
     description: "Export a persistent investigation project archive",
     options: z.object({
       db: localPathStringSchema.describe("SQLite investigation project path"),
       output: localPathStringSchema.optional().describe("Output JSON path"),
-      exported_at_utc: z.string().optional(),
+      exported_at_utc: z
+        .string()
+        .optional()
+        .describe("Optional explicit UTC export timestamp."),
     }),
     run: ({ options }) =>
-      logCliCommand(logger, "export-investigation-project", async () => {
-        const parsed = exportInvestigationProjectInputSchema.safeParse(
-          options.exported_at_utc === undefined
-            ? {}
-            : { exported_at_utc: options.exported_at_utc },
-        );
-        if (!parsed.success) {
-          return cliError(
-            analysisInputErrorFromIssues(
-              "export_investigation_project",
-              parsed.error.issues,
-              options,
-            ),
+      logCliCommand(
+        logger,
+        CLI_COMMANDS.exportInvestigationProject,
+        async () => {
+          const parsed = exportInvestigationProjectInputSchema.safeParse(
+            options.exported_at_utc === undefined
+              ? {}
+              : { exported_at_utc: options.exported_at_utc },
           );
-        }
-        return withScopedProject(
-          options.db,
-          undefined,
-          async (manager, ref) => {
-            const res = manager.exportArchiveForConnection(
-              ref,
-              parsed.data.exported_at_utc,
+          if (!parsed.success) {
+            return cliError(
+              analysisInputErrorFromIssues(
+                "export_investigation_project",
+                parsed.error.issues,
+                options,
+              ),
             );
-            if (!res.ok) return cliError(res.error);
-            if (options.output !== undefined) {
-              await writeFile(
-                options.output,
-                JSON.stringify(res.value, null, 2),
-                "utf8",
+          }
+          return withScopedProject(
+            options.db,
+            undefined,
+            async (manager, ref) => {
+              const res = manager.exportArchiveForConnection(
+                ref,
+                parsed.data.exported_at_utc,
               );
-            }
-            return res.value as unknown as JsonValue;
-          },
-        );
-      }),
+              if (!res.ok) return cliError(res.error);
+              if (options.output !== undefined) {
+                await writeFile(
+                  options.output,
+                  JSON.stringify(res.value, null, 2),
+                  "utf8",
+                );
+              }
+              return res.value as unknown as JsonValue;
+            },
+          );
+        },
+      ),
   });
 
-  registerCliCommand(cli, "import-investigation-project", {
+  registerCliCommand(cli, CLI_COMMANDS.importInvestigationProject, {
     description: "Import an investigation project archive JSON into SQLite",
     options: z.object({
       db: localPathStringSchema.describe("SQLite investigation project path"),
       input: localPathStringSchema.describe("Archive JSON path"),
     }),
     run: ({ options }) =>
-      logCliCommand(logger, "import-investigation-project", async () => {
-        const archive = JSON.parse(
-          await readFile(options.input, "utf8"),
-        ) as unknown;
-        const parsed = importInvestigationProjectInputSchema.safeParse({
-          archive,
-        });
-        if (!parsed.success) {
-          return cliError(
-            analysisInputErrorFromIssues(
-              "import_investigation_project",
-              parsed.error.issues,
-              { input: options.input },
-            ),
-          );
-        }
-        return withScopedProject(options.db, undefined, (manager, ref) => {
-          const res = manager.importArchiveForConnection(
-            ref,
-            parsed.data.archive as unknown as ReaInvestigationProjectArchive,
-          );
-          return res.ok
-            ? ({ imported: true } as JsonValue)
-            : cliError(res.error);
-        });
-      }),
+      logCliCommand(
+        logger,
+        CLI_COMMANDS.importInvestigationProject,
+        async () => {
+          const archive = JSON.parse(
+            await readFile(options.input, "utf8"),
+          ) as unknown;
+          const parsed = importInvestigationProjectInputSchema.safeParse({
+            archive,
+          });
+          if (!parsed.success) {
+            return cliError(
+              analysisInputErrorFromIssues(
+                "import_investigation_project",
+                parsed.error.issues,
+                { input: options.input },
+              ),
+            );
+          }
+          return withScopedProject(options.db, undefined, (manager, ref) => {
+            const res = manager.importArchiveForConnection(
+              ref,
+              parsed.data.archive as unknown as ReaInvestigationProjectArchive,
+            );
+            return res.ok
+              ? ({ imported: true } as JsonValue)
+              : cliError(res.error);
+          });
+        },
+      ),
   });
 };
 

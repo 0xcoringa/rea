@@ -74,10 +74,7 @@ it("CLI executes assess-investigation, query-investigation-graph, list-portable-
     "bad-sha",
     "--json",
   ]);
-  const invalidJson = JSON.parse(invalid.out || invalid.errOut) as Record<
-    string,
-    unknown
-  >;
+  const invalidJson = JSON.parse(invalid.out) as Record<string, unknown>;
   expect(invalidJson.error).toBe("Analysis failed");
 
   // 3. query-investigation-graph

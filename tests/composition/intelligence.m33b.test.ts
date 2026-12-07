@@ -22,7 +22,7 @@ const createFakePeProvider = (): AnalysisProviderCandidate => {
   return {
     identity: () => identity,
     inspectAvailability: async () => availableFixtureProvider(),
-    inspectTargetSupport: async () => supportedFixtureTarget(),
+    inspectTargetSupport: () => supportedFixtureTarget(),
     resolveAnalysisProfile: () =>
       Promise.resolve(
         ok({

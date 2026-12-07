@@ -250,6 +250,7 @@ it("rejects tampered SHA-256 on disk without failing session open", async () => 
       path: exeCopy,
       format: "pe",
       architecture: "x86_64",
+      availableArchitectures: ["x86_64"],
       sha256: "f".repeat(64),
     },
     includeModuleIdentity: true,

@@ -6,6 +6,7 @@ import { AnalysisProviderRegistry } from "../../src/application/binary/AnalysisP
 import { composeKnowledgeBinarySession } from "../../src/application/binary/BinarySessionComposition.js";
 import { createSqliteProjectStoreFactory } from "../../src/composition/knowledgeProject.js";
 import { createAnalysisProfile } from "../../src/domain/analysisProfile.js";
+import type { JsonValue } from "../../src/domain/jsonValue.js";
 import {
   rvaToFileOffset,
   rvaToStaticVa,
@@ -54,7 +55,7 @@ const createLabProvider = (
   handlers: Partial<
     Record<
       AnalysisOperation,
-      (params: Readonly<Record<string, unknown>>) => Record<string, unknown>
+      (params: Readonly<Record<string, JsonValue>>) => JsonValue
     >
   >,
 ): AnalysisProviderCandidate => {
@@ -83,7 +84,7 @@ const createLabProvider = (
   const client: AnalysisClient = {
     execute: async (operation, parameters) => {
       const handler = handlers[operation];
-      const result = handler ? handler(parameters) : { ok: true };
+      const result: JsonValue = handler ? handler(parameters) : { ok: true };
       return ok({
         provider: identity,
         operation,

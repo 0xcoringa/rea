@@ -1,12 +1,17 @@
 import type { AnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
 import type { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import {
+  persistDebuggerObservation,
+  type DebuggerObservationLogger,
+} from "../application/knowledge/debuggerObservationBridge.js";
+import {
   fridaDeviceSelection,
   fridaRemoteConnection,
   instrumentWithFrida,
   loadFridaScript,
   startFridaSession,
 } from "../application/frida/fridaContractRequests.js";
+import type { DynamicObservationSink } from "../ports/knowledge/DynamicObservationSink.js";
 import type { CutterBridgeService } from "../cutter/CutterBridgeService.js";
 import {
   GDB_SESSION_TOOLS,
@@ -27,6 +32,8 @@ export interface RizinDebugToolOptions {
     "start" | "execute" | "status" | "close" | "retryCleanupFailures"
   >;
   readonly session: ExternalMutationAdmission | undefined;
+  readonly dynamicSink?: (() => DynamicObservationSink | undefined) | undefined;
+  readonly logger?: DebuggerObservationLogger | undefined;
 }
 
 /** GDB sessions a manager owns and the session their commands may change. */
@@ -36,6 +43,8 @@ export interface GdbToolOptions {
     "start" | "execute" | "status" | "close" | "retryCleanupFailures"
   >;
   readonly session: ExternalMutationAdmission | undefined;
+  readonly dynamicSink?: (() => DynamicObservationSink | undefined) | undefined;
+  readonly logger?: DebuggerObservationLogger | undefined;
 }
 
 /** The Cutter bridge and the session its commands may change. */
@@ -81,6 +90,8 @@ export const bindCutterTools = ({
 export const bindRizinDebugTools = ({
   manager,
   session,
+  dynamicSink,
+  logger,
 }: RizinDebugToolOptions): ContractToolBindings => {
   const retryCleanup = () => manager.retryCleanupFailures();
   return {
@@ -122,6 +133,13 @@ export const bindRizinDebugTools = ({
             input.command,
             signal,
           );
+          await persistDebuggerObservation({
+            sink: dynamicSink,
+            providerId: "rizin",
+            sessionId: input.session_id,
+            executed,
+            logger,
+          });
           return executed.ok ? ok(executed.value.evidence) : executed;
         },
       },
@@ -156,6 +174,8 @@ export const bindRizinDebugTools = ({
 export const bindGdbTools = ({
   manager,
   session,
+  dynamicSink,
+  logger,
 }: GdbToolOptions): ContractToolBindings => ({
   start_gdb_session: {
     admission: "sdk",
@@ -182,6 +202,13 @@ export const bindGdbTools = ({
           input.command,
           signal,
         );
+        await persistDebuggerObservation({
+          sink: dynamicSink,
+          providerId: "gdb",
+          sessionId: input.session_id,
+          executed,
+          logger,
+        });
         return executed.ok ? ok(executed.value.evidence) : executed;
       },
     },

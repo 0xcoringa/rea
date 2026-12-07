@@ -5,6 +5,9 @@ import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
 
 import { createReverseEngineeringService } from "../composition/reverseEngineering.js";
+import { createKnowledgeClientSessionManager } from "../composition/knowledgeProject.js";
+import { persistDebuggerObservation } from "../application/knowledge/debuggerObservationBridge.js";
+import type { DynamicObservationSink } from "../ports/knowledge/DynamicObservationSink.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
@@ -137,6 +140,26 @@ const closeDebuggerCommandSession = async (
   }
 };
 
+const runWithScopedDebuggerKnowledge = async <T>(
+  db: string | undefined,
+  run: (
+    dynamicSink: (() => DynamicObservationSink | undefined) | undefined,
+  ) => Promise<Result<T, AnalysisError>>,
+): Promise<Result<T, AnalysisError>> => {
+  if (db === undefined) return run(undefined);
+  const scopedManager = createKnowledgeClientSessionManager("cli");
+  const connectionRef = {};
+  const opened = await scopedManager.openForConnection(connectionRef, {
+    dbPath: db,
+  });
+  if (!opened.ok) return opened;
+  try {
+    return await run(() => scopedManager.sinkForConnection(connectionRef));
+  } finally {
+    scopedManager.closeForConnection(connectionRef);
+  }
+};
+
 /** Add one-shot reverse-engineering commands using the shared service layer. */
 export const registerReverseEngineeringCommands = (
   cli: CliInstance,
@@ -144,8 +167,17 @@ export const registerReverseEngineeringCommands = (
   environment: Readonly<NodeJS.ProcessEnv>,
   createGdbManager: (
     environment: Readonly<NodeJS.ProcessEnv>,
-  ) => ReturnType<typeof createGdbSessionManager> = createGdbSessionManager,
+  ) => Pick<
+    ReturnType<typeof createGdbSessionManager>,
+    "start" | "execute" | "close" | "closeAll"
+  > = createGdbSessionManager,
   createService: typeof createReverseEngineeringService = createReverseEngineeringService,
+  createRizinDebugManager: (
+    environment: Readonly<NodeJS.ProcessEnv>,
+  ) => Pick<
+    ReturnType<typeof createRizinDebugSessionManager>,
+    "start" | "execute" | "close" | "closeAll"
+  > = createRizinDebugSessionManager,
 ): void => {
   const service = createService(environment);
   const objdump = contractNamed(
@@ -262,6 +294,11 @@ export const registerReverseEngineeringCommands = (
           .describe(
             "Caller-selected durable TTY for output from a live GDB inferior.",
           ),
+        db: localPathStringSchema
+          .optional()
+          .describe(
+            "Optional SQLite investigation project path to persist observations",
+          ),
         ...analysisEvidenceDeliveryOptions,
       }),
       run: ({ args, options }) =>
@@ -292,22 +329,33 @@ export const registerReverseEngineeringCommands = (
             let sessionId: string | undefined;
             return deliverCliAnalysisEvidence({
               ...delivery,
-              run: async () => {
-                const started = await manager.start(signal, {
-                  inferiorTty: options.inferiorTty,
-                  ...(options.executable === undefined
-                    ? {}
-                    : { executable: options.executable }),
-                });
-                if (!started.ok) return started;
-                sessionId = started.value.session_id;
-                const executed = await manager.execute(
-                  sessionId,
-                  args.command,
-                  signal,
-                );
-                return executed.ok ? ok(executed.value.evidence) : executed;
-              },
+              run: () =>
+                runWithScopedDebuggerKnowledge(
+                  options.db,
+                  async (dynamicSink) => {
+                    const started = await manager.start(signal, {
+                      inferiorTty: options.inferiorTty,
+                      ...(options.executable === undefined
+                        ? {}
+                        : { executable: options.executable }),
+                    });
+                    if (!started.ok) return started;
+                    sessionId = started.value.session_id;
+                    const executed = await manager.execute(
+                      sessionId,
+                      args.command,
+                      signal,
+                    );
+                    await persistDebuggerObservation({
+                      sink: dynamicSink,
+                      providerId: "gdb",
+                      sessionId,
+                      executed,
+                      logger,
+                    });
+                    return executed.ok ? ok(executed.value.evidence) : executed;
+                  },
+                ),
               service: {
                 close: () =>
                   closeDebuggerCommandSession(
@@ -358,33 +406,49 @@ export const registerReverseEngineeringCommands = (
           .min(1)
           .optional()
           .describe("Optional Rizin IO debugger backend name."),
+        db: localPathStringSchema
+          .optional()
+          .describe(
+            "Optional SQLite investigation project path to persist observations",
+          ),
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
           logCliCommand(logger, CLI_COMMANDS.debugWithRizin, async () => {
-            const manager = createRizinDebugSessionManager(environment);
+            const manager = createRizinDebugManager(environment);
             let sessionId: string | undefined;
             return finishAnalysisCommand(
-              async () => {
-                const started = await manager.start(
-                  {
-                    ...args,
-                    inferior_tty: options.inferiorTty,
-                    ...(options.backend === undefined
-                      ? {}
-                      : { backend: options.backend }),
+              () =>
+                runWithScopedDebuggerKnowledge(
+                  options.db,
+                  async (dynamicSink) => {
+                    const started = await manager.start(
+                      {
+                        ...args,
+                        inferior_tty: options.inferiorTty,
+                        ...(options.backend === undefined
+                          ? {}
+                          : { backend: options.backend }),
+                      },
+                      signal,
+                    );
+                    if (!started.ok) return started;
+                    sessionId = started.value.session_id;
+                    const executed = await manager.execute(
+                      sessionId,
+                      args.command,
+                      signal,
+                    );
+                    await persistDebuggerObservation({
+                      sink: dynamicSink,
+                      providerId: "rizin",
+                      sessionId,
+                      executed,
+                      logger,
+                    });
+                    return executed.ok ? ok(executed.value.evidence) : executed;
                   },
-                  signal,
-                );
-                if (!started.ok) return started;
-                sessionId = started.value.session_id;
-                const executed = await manager.execute(
-                  sessionId,
-                  args.command,
-                  signal,
-                );
-                return executed.ok ? ok(executed.value.evidence) : executed;
-              },
+                ),
               {
                 close: () =>
                   closeDebuggerCommandSession(

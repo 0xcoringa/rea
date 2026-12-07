@@ -172,6 +172,10 @@ export interface CapabilityServiceOptions {
   readonly electronFuses?: ElectronFuseService;
   readonly recordedCrash?: RecordedCrashService;
   readonly uefiAnalysis?: UefiAnalysisPort;
+  readonly gdbSessions?: ReturnType<typeof createGdbSessionManager>;
+  readonly rizinDebugSessions?: ReturnType<
+    typeof createRizinDebugSessionManager
+  >;
   readonly firmwareAnalysis?: FirmwareAnalysisPort;
   readonly javascriptRecovery?: JavaScriptRecoveryPort;
   readonly webModuleTrace?: WebModuleTraceService;
@@ -535,7 +539,8 @@ const modules = {
     ),
   ),
   gdbSessions: capability(
-    ({ providerEnvironment, platform }) =>
+    ({ options, providerEnvironment, platform }) =>
+      options.gdbSessions ??
       createGdbSessionManager(providerEnvironment, { platform }),
     (value) => value.closeAll(),
     ({ platform }) => ({
@@ -545,7 +550,8 @@ const modules = {
     }),
   ),
   rizinDebugSessions: capability(
-    ({ providerEnvironment, platform }) =>
+    ({ options, providerEnvironment, platform }) =>
+      options.rizinDebugSessions ??
       createRizinDebugSessionManager(providerEnvironment, { platform }),
     (value) => value.closeAll(),
   ),

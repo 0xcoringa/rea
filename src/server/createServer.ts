@@ -405,8 +405,18 @@ export const createServer = (
         server,
         {
           cutter: { service: cutter, session },
-          gdb: { manager: gdbSessions, session },
-          rizinDebug: { manager: rizinDebugSessions, session },
+          gdb: {
+            manager: gdbSessions,
+            session,
+            dynamicSink: () => knowledgeManager.sinkForConnection(server),
+            logger: toolLogger,
+          },
+          rizinDebug: {
+            manager: rizinDebugSessions,
+            session,
+            dynamicSink: () => knowledgeManager.sinkForConnection(server),
+            logger: toolLogger,
+          },
         },
         { logger: toolLogger, recordEvidence, evidenceById },
       );

@@ -59,9 +59,7 @@ const createMockGdbCliManager = () => {
 };
 
 const createMockRizinCliManager = () => {
-  const closeSpy = vi.fn(async () =>
-    ok({ target_state: "none_observed" as const }),
-  );
+  const closeSpy = vi.fn(async () => ok({ target_state: "unknown" as const }));
   const closeAllSpy = vi.fn(async () => {});
   const factory = () => ({
     start: async () => ok({ session_id: "cli-rz-1", backend: null }),

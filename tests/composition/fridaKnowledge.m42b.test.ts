@@ -1,5 +1,5 @@
-import { copyFile, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { FridaInstrumentationService } from "../../src/application/frida/FridaInstrumentationService.js";
 import { KnowledgeClientSessionManager } from "../../src/application/knowledge/KnowledgeClientSessionManager.js";
@@ -18,7 +18,30 @@ import { FridaScriptLoadCancelledError } from "../../src/ports/frida/FridaInstru
 import { CURRENT_KNOWLEDGE_SCHEMA_VERSION } from "../../src/sqlite/knowledgeSchema.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-const FIXTURE_EXE = resolve("build/fixtures/rea-ghidra-windows.exe");
+const buildSyntheticPeBytes = (seed: string): Buffer => {
+  const buf = Buffer.alloc(0x400, 0);
+  buf.write("MZ", 0, "ascii");
+  buf.writeUInt32LE(0x80, 0x3c);
+  buf.write("PE\0\0", 0x80, "ascii");
+  buf.writeUInt16LE(0x8664, 0x84);
+  buf.writeUInt16LE(1, 0x86);
+  buf.writeUInt16LE(0xf0, 0x94);
+  buf.writeUInt16LE(0x0022, 0x96);
+  buf.writeUInt16LE(0x20b, 0x98);
+  buf.writeBigUInt64LE(0x140000000n, 0xb0);
+  buf.writeUInt32LE(0x1000, 0xb8);
+  buf.writeUInt32LE(0x200, 0xbc);
+  buf.writeUInt32LE(0x4000, 0xd0);
+  buf.writeUInt32LE(0x200, 0xd4);
+  buf.write(".text", 0x188, "ascii");
+  buf.writeUInt32LE(0x100, 0x190);
+  buf.writeUInt32LE(0x1000, 0x194);
+  buf.writeUInt32LE(0x200, 0x198);
+  buf.writeUInt32LE(0x200, 0x19c);
+  buf.writeUInt32LE(0x60000020, 0x1ac);
+  buf.write(seed, 0x200, "ascii");
+  return buf;
+};
 
 const createMockFridaProvider = (options: {
   readonly messages?: readonly Record<string, unknown>[];
@@ -136,8 +159,8 @@ it("M4.2b fail-closed: never promotes spoofed Frida script fields (runtime_image
   const dir = await createTestTempDirectory("rea-m42b-fc-");
   const dbPath = join(dir, "m42b-fc.sqlite");
   const exeCopy = join(dir, "target.exe");
-  await copyFile(FIXTURE_EXE, exeCopy);
-  const exeBytes = await readFile(exeCopy);
+  const exeBytes = buildSyntheticPeBytes("m42b-fail-closed");
+  await writeFile(exeCopy, exeBytes);
   const { exeSha, pe } = await seedPeModule(dbPath, exeBytes);
   const headerSha = sha256Hex(
     exeBytes.subarray(0, Math.min(exeBytes.length, pe.pe_size_of_headers)),
@@ -266,8 +289,8 @@ it("M4.2b mock: detects TOCTOU file replacement on disk and retains Evidence wit
   const dir = await createTestTempDirectory("rea-m42b-toctou-");
   const dbPath = join(dir, "m42b-toctou.sqlite");
   const toctouExe = join(dir, "toctou.exe");
-  await copyFile(FIXTURE_EXE, toctouExe);
-  const exeBytes = await readFile(toctouExe);
+  const exeBytes = buildSyntheticPeBytes("m42b-toctou");
+  await writeFile(toctouExe, exeBytes);
   const { exeSha, pe } = await seedPeModule(dbPath, exeBytes);
 
   const manager = new KnowledgeClientSessionManager(

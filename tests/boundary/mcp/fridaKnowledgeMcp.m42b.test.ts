@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
+import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { KnowledgeClientSessionManager } from "../../../src/application/knowledge/KnowledgeClientSessionManager.js";
 import { createSqliteProjectStoreFactory } from "../../../src/composition/knowledgeProject.js";
-import { ok } from "../../../src/domain/result.js";
+import { err, ok } from "../../../src/domain/result.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
+import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
 import type {
   FridaInstrumentationPort,
   FridaScriptObservation,
@@ -55,13 +56,17 @@ const createMockPort = (tag: string): FridaInstrumentationPort => {
       };
       return ok(obs);
     },
-    resumeSession: async () => ok(undefined),
-    unloadScript: async () => ok(undefined),
+    resumeSession: async () => ok(null),
+    unloadScript: async () => ok(null),
     status: (sessionId) => sessions.get(sessionId),
     closeSession: async () => ok({ targetResumeObserved: false }),
     closeAll: async () => {},
   };
 };
+
+const createFixedAnalysisPort = (): AnalysisOperationPort => ({
+  execute: async (operation) => err(new AnalysisInputError(operation)),
+});
 
 it("M4.2b MCP isolation: isolates Frida observations across two simultaneous MCP connections", async () => {
   const dir = await createTestTempDirectory("rea-m42b-mcp-");
@@ -74,7 +79,7 @@ it("M4.2b MCP isolation: isolates Frida observations across two simultaneous MCP
   );
   const mcp = createTestMcp();
   const serverA = createServer(
-    { kind: "analysis", analysis: new InvestigationRecords() },
+    { kind: "fixed", analysis: createFixedAnalysisPort() },
     {
       fridaInstrumentation: createMockPort("A"),
       knowledgeManager,
@@ -82,7 +87,7 @@ it("M4.2b MCP isolation: isolates Frida observations across two simultaneous MCP
     },
   );
   const serverB = createServer(
-    { kind: "analysis", analysis: new InvestigationRecords() },
+    { kind: "fixed", analysis: createFixedAnalysisPort() },
     {
       fridaInstrumentation: createMockPort("B"),
       knowledgeManager,

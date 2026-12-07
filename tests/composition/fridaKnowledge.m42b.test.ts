@@ -87,9 +87,9 @@ const createMockFridaProvider = (options: {
           targetResumeObserved: true,
         });
       }
-      return ok(undefined);
+      return ok(null);
     },
-    unloadScript: async () => ok(undefined),
+    unloadScript: async () => ok(null),
     status: (sessionId) => sessions.get(sessionId),
     closeSession: async (sessionId) => {
       const s = sessions.get(sessionId);
@@ -233,10 +233,11 @@ it("M4.2b fail-closed: never promotes spoofed Frida script fields (runtime_image
   expect(reopened.ok).toBe(true);
   if (!reopened.ok) return;
   try {
-    expect(
-      reopened.value.projectMeta().ok &&
-        reopened.value.projectMeta().value.schema_version,
-    ).toBe(CURRENT_KNOWLEDGE_SCHEMA_VERSION);
+    const meta = reopened.value.projectMeta();
+    expect(meta.ok).toBe(true);
+    if (meta.ok) {
+      expect(meta.value.schema_version).toBe(CURRENT_KNOWLEDGE_SCHEMA_VERSION);
+    }
     const instances = reopened.value.listModuleInstances({});
     expect(instances.ok && instances.value.length).toBe(0);
     const allEv = reopened.value.listEvidence({});

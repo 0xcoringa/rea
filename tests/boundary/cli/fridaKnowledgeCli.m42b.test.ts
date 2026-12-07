@@ -52,8 +52,8 @@ const createMockPort = (): FridaInstrumentationPort => {
       };
       return ok(obs);
     },
-    resumeSession: async () => ok(undefined),
-    unloadScript: async () => ok(undefined),
+    resumeSession: async () => ok(null),
+    unloadScript: async () => ok(null),
     status: (sessionId) => sessions.get(sessionId),
     closeSession: async () => ok({ targetResumeObserved: false }),
     closeAll: async () => {},
@@ -85,7 +85,7 @@ it("M4.2b CLI: supports instrument-with-frida with --db persistence and without 
       "--duration-ms",
       "1",
     ],
-    { stdout: (s: string) => (outNoDb += s), stderr: () => {} },
+    { stdout: (s: string) => (outNoDb += s) },
   );
   expect(outNoDb).toContain("instrument_with_frida");
 
@@ -102,7 +102,7 @@ it("M4.2b CLI: supports instrument-with-frida with --db persistence and without 
       "--db",
       dbCli,
     ],
-    { stdout: (s: string) => (outWithDb += s), stderr: () => {} },
+    { stdout: (s: string) => (outWithDb += s) },
   );
   expect(outWithDb).toContain("instrument_with_frida");
 

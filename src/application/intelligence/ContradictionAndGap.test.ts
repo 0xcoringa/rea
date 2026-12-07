@@ -112,10 +112,11 @@ it("detects valid static_vs_dynamic contradictions after PE normalization and em
   );
 
   // Missing PE sections -> KnowledgeGap, NO contradiction
+  const { sections: _sections, ...modWithoutSections } = mod;
   const missingSections = detector.detect({
     targetSha256: SHA_A,
     linkerBatch: batch,
-    modules: [{ ...mod, sections: undefined }],
+    modules: [modWithoutSections],
     instances: [instRes.value],
     evidence: [evStaticComplete, evDynamicMatch],
     unknowns: [],

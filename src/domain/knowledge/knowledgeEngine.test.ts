@@ -80,7 +80,6 @@ const makeEvidence = (overrides: {
       authority: overrides.authority ?? "shipped-artifact",
       environment: null,
       limitations: [],
-      relationshipCoverage: null,
       locations: overrides.locations ?? [
         { kind: "address", address: "0x140001010" },
       ],

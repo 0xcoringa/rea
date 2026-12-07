@@ -194,7 +194,6 @@ it("normalizes PE VA and file_offset to RVA safely and never compares RVA with f
 
   // Missing sections -> fail-closed with KnowledgeGap marker
   const missingSections = normalizeFileOffsetToRva(0x450, {
-    module_sha256: SHA_A,
     size_of_image: 0x5000,
   });
   expect(missingSections.ok).toBe(false);
@@ -207,7 +206,6 @@ it("normalizes PE VA and file_offset to RVA safely and never compares RVA with f
   const outside = normalizeDynamicVaToRva("0x7ff700009000", inst);
   expect(outside.ok).toBe(false);
   const overflow = normalizeDynamicVaToRva("0xffffffffffffff00", {
-    module_sha256: SHA_A,
     base_address: "0xffffffffffffff00",
     mapped_size: 0x1000,
   });

@@ -104,7 +104,6 @@ const seedArchiveProject = (srcStore: SqliteInvestigationProjectStore) => {
       confidence: "observed",
       environment: null,
       limitations: [],
-      relationshipCoverage: null,
       locations: [{ kind: "address", address: "0x180001000" }],
       evidenceLinks: [],
     },

@@ -60,7 +60,6 @@ const makeEvidence = (operation = "procedure_pseudo_code"): Evidence =>
       authority: "shipped-artifact",
       environment: null,
       limitations: [],
-      relationshipCoverage: null,
       locations: [{ kind: "address", address: "0x140001010" }],
       evidenceLinks: [],
     },

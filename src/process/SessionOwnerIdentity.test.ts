@@ -80,7 +80,7 @@ describe("SessionOwnerIdentity (M2.2 complementary validation A)", () => {
           ? { state: "readable", identity: liveToken.slice("native:".length) }
           : { state: "readable", identity: "current-proc-token" },
       ],
-      [999_001, { state: "absent" }],
+      [999_001, { state: "absent", reason: "not-in-snapshot" }],
       [999_002, { state: "readable", identity: "reused-by-other-process" }],
       [999_003, { state: "unavailable", reason: "permission_denied" }],
       [999_004, { state: "readable", identity: "some-process" }],

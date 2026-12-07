@@ -95,7 +95,6 @@ const createLabProvider = (
         authority: id === "ghidra" ? "shipped-artifact" : "controlled-replay",
         environment: null,
         limitations: [],
-        relationshipCoverage: null,
         locations: [{ kind: "address", address: "0x140001000" }],
         evidenceLinks: [],
       });
@@ -126,9 +125,9 @@ const createLabProvider = (
 const createPersistFixtureProviders = (exeSha: string, dllSha: string) => ({
   ghidra: createLabProvider(
     "ghidra",
-    ["inspect_binary_layout", "procedure_pseudo_code"],
+    ["binary_overview", "procedure_pseudo_code"],
     {
-      inspect_binary_layout: () => ({
+      binary_overview: () => ({
         image_base: "0x140000000",
         size_of_image: 0x4000,
         sections: [
@@ -284,11 +283,11 @@ describe("BinarySession + Knowledge Engine persistence and recovery (M2.3)", () 
         })
       ).ok,
     ).toBe(true);
-    expect((await session1.execute("inspect_binary_layout", {})).ok).toBe(true);
+    expect((await session1.execute("binary_overview", {})).ok).toBe(true);
     expect((await session1.open(exePath, { providerId: "ghidra" })).ok).toBe(
       true,
     );
-    expect((await session1.execute("inspect_binary_layout", {})).ok).toBe(true);
+    expect((await session1.execute("binary_overview", {})).ok).toBe(true);
     const decomp1 = await session1.execute("procedure_pseudo_code", {
       procedure: "0x140001000",
     });
@@ -378,6 +377,7 @@ describe("BinarySession persistence failure isolation (M2.3)", () => {
           realStore.reconcileStaleSessions(fn, now),
         listSessions: () => realStore.listSessions(),
         upsertModule: (m, s) => realStore.upsertModule(m, s),
+        listModules: (f) => realStore.listModules(f),
         recordModuleInstance: (i) => realStore.recordModuleInstance(i),
         listModuleInstances: (f) => realStore.listModuleInstances(f),
         recordEvidence: () =>
@@ -387,14 +387,19 @@ describe("BinarySession persistence failure isolation (M2.3)", () => {
             }),
           ),
         getEvidence: (id) => realStore.getEvidence(id),
+        listEvidence: (f) => realStore.listEvidence(f),
         appendUnknownRevision: (u, b) => realStore.appendUnknownRevision(u, b),
         getUnknownHead: (id) => realStore.getUnknownHead(id),
+        listUnknowns: (f) => realStore.listUnknowns(f),
         getUnknownBinding: (id) => realStore.getUnknownBinding(id),
         saveHypothesisRevision: (h, r) =>
           realStore.saveHypothesisRevision(h, r),
         getHypothesis: (id) => realStore.getHypothesis(id),
+        listHypotheses: (f) => realStore.listHypotheses(f),
         listHypothesisRevisions: (id) => realStore.listHypothesisRevisions(id),
         saveExperiment: (e) => realStore.saveExperiment(e),
+        getExperiment: (id) => realStore.getExperiment(id),
+        listExperiments: (f) => realStore.listExperiments(f),
         savePortableAnnotationRevision: (a, r) =>
           realStore.savePortableAnnotationRevision(a, r),
         listPortableAnnotations: (f) => realStore.listPortableAnnotations(f),

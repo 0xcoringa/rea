@@ -35,12 +35,11 @@ const createLabProvider = (): AnalysisProviderCandidate => {
         parameters,
         rawResult: { ok: true },
         result: { ok: true },
-        requiresSourceEvidence: false,
+        requiresSourceEvidence: true,
         confidence: "observed",
         authority: "shipped-artifact",
         environment: null,
         limitations: [],
-        relationshipCoverage: null,
         locations: [],
         evidenceLinks: [],
       }),
@@ -247,7 +246,7 @@ it("rejects tampered SHA-256 on disk without failing session open", async () => 
   const adapter = createPeMetadataIngestionAdapter();
   const outcome = await adapter.ingestPeMetadata({
     target: {
-      kind: "binary",
+      kind: "executable",
       path: exeCopy,
       format: "pe",
       architecture: "x86_64",

@@ -67,7 +67,7 @@ const createCountingLabProvider = (
   };
   const ops: Exclude<AnalysisOperation, "health">[] =
     id === "ghidra"
-      ? ["inspect_binary_layout", "procedure_pseudo_code"]
+      ? ["binary_overview", "procedure_pseudo_code"]
       : ["observe_native_calls"];
   const capabilities: CapabilityDescriptor[] = ops.map((operation) => ({
     operation,
@@ -104,7 +104,6 @@ const createCountingLabProvider = (
         authority: id === "ghidra" ? "shipped-artifact" : "controlled-replay",
         environment: null,
         limitations: [],
-        relationshipCoverage: null,
         locations: [{ kind: "address", address: "0x140001000" }],
         evidenceLinks: [],
       });
@@ -265,7 +264,6 @@ describe("M2.4 Scenario #2: Static cache integrity fail-closed", () => {
         confidence: "observed",
         environment: null,
         limitations: [],
-        relationshipCoverage: null,
         locations: [],
         evidenceLinks: [],
       },
@@ -434,7 +432,6 @@ describe("M2.4 Scenario #3: Semantic verification matrix for verify_unknown_reso
         confidence: "observed",
         environment: null,
         limitations: [],
-        relationshipCoverage: null,
         locations: [{ kind: "address", address: "0x140001000" }],
         evidenceLinks: [],
       },

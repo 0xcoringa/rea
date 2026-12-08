@@ -33,6 +33,11 @@ import {
 } from "./sessionKnowledgeHelpers.js";
 export type { OpenKnowledgeProjectOptions };
 import {
+  correlateModuleObservations,
+  type CorrelateModuleObservationsPage,
+  type CorrelateModuleObservationsQuery,
+} from "./StaticDynamicCorrelationService.js";
+import {
   extractObservedModuleIdentity,
   extractObservedModuleInstances,
 } from "./extractObservedKnowledge.js";
@@ -578,6 +583,14 @@ export class SessionKnowledgeBridge {
     if (this.#store === undefined)
       return err(noProjectOpenError("query_investigation_graph"));
     return queryKnowledgeGraphWithBudget(this.#store, query, options);
+  }
+
+  correlateModuleObservations(
+    query: CorrelateModuleObservationsQuery,
+  ): Result<CorrelateModuleObservationsPage, AnalysisError> {
+    if (this.#store === undefined)
+      return err(noProjectOpenError("correlate_module_observations"));
+    return correlateModuleObservations(this.#store, query);
   }
 
   buildStaticCacheKey(input: {

@@ -11,6 +11,10 @@ import type {
   BudgetedKnowledgeGraphPage,
   GraphQueryCursor,
 } from "./KnowledgeGraphQueryService.js";
+import type {
+  CorrelateModuleObservationsPage,
+  CorrelateModuleObservationsQuery,
+} from "./StaticDynamicCorrelationService.js";
 import type { AnnotateModuleLocationInput } from "./PortableAnnotationService.js";
 import type {
   ReasoningModelContextLimits,
@@ -281,6 +285,18 @@ export class KnowledgeClientSessionManager {
     );
     if (!bridge.ok) return bridge;
     return bridge.value.queryGraphBudgeted(query, options);
+  }
+
+  correlateModuleObservationsForConnection(
+    connectionRef: object,
+    query: CorrelateModuleObservationsQuery,
+  ): Result<CorrelateModuleObservationsPage, AnalysisError> {
+    const bridge = this.#requireAuthorizedBridge(
+      connectionRef,
+      "correlate_module_observations",
+    );
+    if (!bridge.ok) return bridge;
+    return bridge.value.correlateModuleObservations(query);
   }
 
   exportArchiveForConnection(

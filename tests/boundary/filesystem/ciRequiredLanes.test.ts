@@ -1489,8 +1489,11 @@ it("unifies Apple and darwin/arm64 package baseline in apple-artifacts without w
     "build",
     "windows-native-build",
   ]);
-  expect(ci.jobs.required.needs).toContain("apple-artifacts");
-  expect(ci.jobs.required.needs).not.toContain("package-e2e-darwin-arm64");
+  const requiredJob = ci.jobs.required;
+  expect(requiredJob).toBeDefined();
+  if (requiredJob === undefined) return;
+  expect(requiredJob.needs).toContain("apple-artifacts");
+  expect(requiredJob.needs).not.toContain("package-e2e-darwin-arm64");
 
   const appleCondition = "needs.changes.outputs.apple == 'true'";
   const packageCondition =
@@ -1591,7 +1594,7 @@ it("unifies Apple and darwin/arm64 package baseline in apple-artifacts without w
   // 8. Workflow cancelled -> does NOT run
   expect(evalJobIf(true, allOk, "true", "true", "true")).toBe(false);
 
-  const needs = z.array(z.string()).parse(ci.jobs.required.needs);
+  const needs = z.array(z.string()).parse(requiredJob.needs);
   const runGate = (
     overrides: Record<string, string>,
     appleResult: string,

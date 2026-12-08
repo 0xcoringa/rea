@@ -20,6 +20,8 @@ import {
   type ModuleIdentity,
 } from "../../../src/domain/knowledge/moduleCoordinates.js";
 import { sessionRecordSchema } from "../../../src/domain/knowledge/projectArchive.js";
+import type { ContractToolBindings } from "../../../src/server/contractToolBindings.js";
+import type { ValueToolRequest } from "../../../src/server/contractToolHandler.js";
 import { createKnowledgeServiceBindings } from "../../../src/server/knowledgeToolBindings.js";
 import { CURRENT_KNOWLEDGE_SCHEMA_VERSION } from "../../../src/sqlite/knowledgeSchema.js";
 import { SqliteInvestigationProjectStore } from "../../../src/sqlite/SqliteInvestigationProjectStore.js";
@@ -124,7 +126,7 @@ const snapshotSqliteCounts = (dbPath: string) => {
         .prepare(
           "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
         )
-        .all() as readonly { readonly name: string }[]
+        .all() as unknown as readonly { readonly name: string }[]
     ).map((r) => r.name);
     return {
       tables,
@@ -143,11 +145,25 @@ const snapshotSqliteCounts = (dbPath: string) => {
   }
 };
 
+const callCorrelate = (bindings: ContractToolBindings, input: unknown) => {
+  const binding = bindings.correlate_module_observations;
+  if (binding?.value === undefined) {
+    throw new Error("correlate_module_observations value binding missing");
+  }
+  const request: ValueToolRequest = {
+    signal: new AbortController().signal,
+    progress: {
+      report: async () => {},
+    } as ValueToolRequest["progress"],
+    context: {} as ValueToolRequest["context"],
+  };
+  return binding.value(input, request);
+};
+
 const runCli = async (
   args: readonly string[],
 ): Promise<{
   readonly stdout: string;
-  readonly stderr: string;
   readonly exitCode: number | undefined;
 }> => {
   const cli = createCliShell({
@@ -160,20 +176,16 @@ const runCli = async (
     ],
   });
   let stdout = "";
-  let stderr = "";
   let exitCode: number | undefined;
   await cli.serve(args, {
     stdout: (chunk) => {
       stdout += chunk;
     },
-    stderr: (chunk) => {
-      stderr += chunk;
-    },
-    setExitCode: (code) => {
+    exit: (code) => {
       exitCode = code;
     },
   });
-  return { stdout, stderr, exitCode };
+  return { stdout, exitCode };
 };
 
 const makeSession = (sessionId: string, adapter: "mcp" | "cli") =>
@@ -331,7 +343,7 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
       expect(store.recordEvidence(ev, sessionId, null).ok).toBe(true);
     }
 
-    const revBefore = store.projectMeta();
+    const revBefore = store.queryGraph({ node_offset: 0, edge_offset: 0 });
     expect(store.close().ok).toBe(true);
 
     const beforeCounts = snapshotSqliteCounts(dbPath);
@@ -375,7 +387,8 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
         firstRun.value.snapshot_fingerprint,
       );
     }
-    const revAfter = reopened2.projectMeta();
+    const revAfter = reopened2.queryGraph({ node_offset: 0, edge_offset: 0 });
+    const metaAfter = reopened2.projectMeta();
     expect(reopened2.close().ok).toBe(true);
 
     const afterCounts = snapshotSqliteCounts(dbPath);
@@ -384,7 +397,9 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
       expect(revAfter.value.graph_revision).toBe(
         revBefore.value.graph_revision,
       );
-      expect(revAfter.value.schema_version).toBe(1);
+    }
+    if (metaAfter.ok) {
+      expect(metaAfter.value.schema_version).toBe(1);
     }
   });
 
@@ -415,7 +430,7 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
         (c) => c.name === "correlate_module_observations",
       ),
     ).toBe(true);
-    const unauth = await bindingsA.correlate_module_observations!.value({
+    const unauth = await callCorrelate(bindingsA, {
       session_id: "sess-1",
     });
     expect(unauth.ok).toBe(false);
@@ -468,12 +483,10 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
     expect(reopenA.ok).toBe(true);
 
     // Invalid input (missing selector) throws ZodError at binding boundary
-    await expect(
-      bindingsA.correlate_module_observations!.value({}),
-    ).rejects.toThrow();
+    await expect(callCorrelate(bindingsA, {})).rejects.toThrow();
 
     // Page 1 via MCP binding
-    const page1 = await bindingsA.correlate_module_observations!.value({
+    const page1 = await callCorrelate(bindingsA, {
       session_id: targetSession,
       limit: 2,
       detail: "summary",
@@ -493,7 +506,7 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
     expect(parsedPage1.result.next_cursor).not.toBeNull();
 
     // Isolation: connection B sees 0 correlations for targetSession
-    const resB = await bindingsB.correlate_module_observations!.value({
+    const resB = await callCorrelate(bindingsB, {
       session_id: targetSession,
     });
     expect(resB.ok).toBe(true);
@@ -506,7 +519,7 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
     }
 
     // Page 2 via cursor
-    const page2 = await bindingsA.correlate_module_observations!.value({
+    const page2 = await callCorrelate(bindingsA, {
       session_id: targetSession,
       limit: 2,
       detail: "summary",
@@ -553,7 +566,7 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
     );
     mutateStore.close();
     await manager.openForConnection(connA, { dbPath: dbA });
-    const stale = await bindingsA.correlate_module_observations!.value({
+    const stale = await callCorrelate(bindingsA, {
       session_id: targetSession,
       limit: 2,
       detail: "summary",
@@ -636,7 +649,9 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
       "--detail",
       "complete",
     ]);
-    expect(cliPage1.stderr).toBe("");
+    expect(cliPage1.exitCode === undefined || cliPage1.exitCode === 0).toBe(
+      true,
+    );
     const json1 = JSON.parse(cliPage1.stdout) as {
       readonly correlations: readonly { correlation_id: string }[];
       readonly total_correlations: number;
@@ -661,7 +676,9 @@ describe("M4.3 P0 end-to-end boundary (Grupo 4)", () => {
       "--cursor",
       JSON.stringify(json1.next_cursor),
     ]);
-    expect(cliPage2.stderr).toBe("");
+    expect(cliPage2.exitCode === undefined || cliPage2.exitCode === 0).toBe(
+      true,
+    );
     const json2 = JSON.parse(cliPage2.stdout) as {
       readonly correlations: readonly { correlation_id: string }[];
       readonly next_cursor: unknown;

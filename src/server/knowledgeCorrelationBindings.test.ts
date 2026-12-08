@@ -14,6 +14,8 @@ import type {
 } from "../domain/knowledge/projectArchive.js";
 import { ok } from "../domain/result.js";
 import type { InvestigationProjectStorePort } from "../ports/InvestigationProjectStorePort.js";
+import type { ContractToolBindings } from "./contractToolBindings.js";
+import type { ValueToolRequest } from "./contractToolHandler.js";
 import { createKnowledgeServiceBindings } from "./knowledgeToolBindings.js";
 
 const sha = (seed: string): string =>
@@ -152,12 +154,14 @@ const makeFakeStore = (
     saveHypothesisRevision: notUsed,
     getHypothesis: notUsed,
     listHypotheses: notUsed,
+    listHypothesisRevisions: notUsed,
     saveExperiment: notUsed,
     getExperiment: notUsed,
     listExperiments: notUsed,
-    appendAnnotationRevision: notUsed,
-    getAnnotation: notUsed,
-    listAnnotations: notUsed,
+    savePortableAnnotationRevision: notUsed,
+    listPortableAnnotations: notUsed,
+    listPortableAnnotationRevisions: notUsed,
+    upsertGraphProjection: notUsed,
     queryGraph: () =>
       ok({
         nodes: [],
@@ -166,11 +170,28 @@ const makeFakeStore = (
         total_edges: 0,
         graph_revision: 1,
       }),
-    exportArchive: notUsed,
-    importArchive: notUsed,
-    lookupStaticCache: notUsed,
-    saveStaticCache: notUsed,
+    getStaticProjectionCache: notUsed,
+    putStaticProjectionCache: notUsed,
+    exportEvidenceBundle: notUsed,
+    importEvidenceBundle: notUsed,
+    exportProjectArchive: notUsed,
+    importProjectArchive: notUsed,
   };
+};
+
+const callCorrelate = (bindings: ContractToolBindings, input: unknown) => {
+  const binding = bindings.correlate_module_observations;
+  if (binding?.value === undefined) {
+    throw new Error("correlate_module_observations value binding missing");
+  }
+  const request: ValueToolRequest = {
+    signal: new AbortController().signal,
+    progress: {
+      report: async () => {},
+    } as ValueToolRequest["progress"],
+    context: {} as ValueToolRequest["context"],
+  };
+  return binding.value(input, request);
 };
 
 describe("knowledgeToolBindings correlate_module_observations (Grupo 3)", () => {
@@ -190,7 +211,7 @@ describe("knowledgeToolBindings correlate_module_observations (Grupo 3)", () => 
     const storeB = makeFakeStore("proj-B", [], [], []);
 
     const manager = new KnowledgeClientSessionManager(
-      (opts) => ok(opts.dbPath.includes("A") ? storeA : storeB),
+      async (opts) => ok(opts.dbPath.includes("A") ? storeA : storeB),
       "mcp",
     );
     const connA = {};
@@ -205,7 +226,7 @@ describe("knowledgeToolBindings correlate_module_observations (Grupo 3)", () => 
     });
 
     // Unopened connection is denied
-    const denied = await bindingsA.correlate_module_observations!.value({
+    const denied = await callCorrelate(bindingsA, {
       session_id: "sess-missing",
     });
     expect(denied.ok).toBe(false);
@@ -226,10 +247,10 @@ describe("knowledgeToolBindings correlate_module_observations (Grupo 3)", () => 
       module_sha256: APP_SHA,
     });
 
-    const resA = await bindingsA.correlate_module_observations!.value({
+    const resA = await callCorrelate(bindingsA, {
       session_id: openA.value.session_id,
     });
-    const resB = await bindingsB.correlate_module_observations!.value({
+    const resB = await callCorrelate(bindingsB, {
       session_id: openA.value.session_id,
     });
 

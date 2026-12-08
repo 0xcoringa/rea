@@ -262,12 +262,14 @@ class FakeCorrelationStore {
       saveHypothesisRevision: notUsed,
       getHypothesis: notUsed,
       listHypotheses: notUsed,
+      listHypothesisRevisions: notUsed,
       saveExperiment: notUsed,
       getExperiment: notUsed,
       listExperiments: notUsed,
-      appendAnnotationRevision: notUsed,
-      getAnnotation: notUsed,
-      listAnnotations: notUsed,
+      savePortableAnnotationRevision: notUsed,
+      listPortableAnnotations: notUsed,
+      listPortableAnnotationRevisions: notUsed,
+      upsertGraphProjection: notUsed,
       queryGraph: () =>
         ok({
           nodes: [],
@@ -276,10 +278,12 @@ class FakeCorrelationStore {
           total_edges: 0,
           graph_revision: this.graphRevision,
         }),
-      exportArchive: notUsed,
-      importArchive: notUsed,
-      lookupStaticCache: notUsed,
-      saveStaticCache: notUsed,
+      getStaticProjectionCache: notUsed,
+      putStaticProjectionCache: notUsed,
+      exportEvidenceBundle: notUsed,
+      importEvidenceBundle: notUsed,
+      exportProjectArchive: notUsed,
+      importProjectArchive: notUsed,
     };
   }
 }
@@ -299,14 +303,18 @@ describe("StaticDynamicCorrelationService (Grupo 2)", () => {
     const store = new FakeCorrelationStore();
     store.sessions.push({
       session_id: "sess-1",
+      target_sha256: APP_SHA,
+      provider_id: "frida",
+      provider_version: "16.0.0",
+      profile_digest: sha("profile-1"),
+      adapter: "mcp",
       owner_pid: 100,
-      owner_started_at_utc: "2026-12-07T00:00:00Z",
       owner_process_start_token: "tok-1",
+      lease_heartbeat_utc: "2026-12-07T00:00:00Z",
+      lease_ttl_ms: 60_000,
       started_at_utc: "2026-12-07T00:00:00Z",
-      last_heartbeat_utc: "2026-12-07T00:00:00Z",
       closed_at_utc: null,
       status: "active",
-      adapter: "mcp",
     });
     store.modules.push(makeStaticModule(APP_SHA));
     store.instances.push(makeInstance({ session_id: "sess-1", pid: 4242 }));
@@ -642,7 +650,7 @@ describe("StaticDynamicCorrelationService (Grupo 2)", () => {
       module_sha256: APP_SHA,
     });
 
-    const manager = new KnowledgeClientSessionManager((opts) => {
+    const manager = new KnowledgeClientSessionManager(async (opts) => {
       const store = opts.dbPath.includes("A") ? storeA : storeB;
       return ok(store.asPort());
     }, "mcp");

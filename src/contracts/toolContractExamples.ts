@@ -15,6 +15,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   ...UNKNOWN_CONTRACT_EXAMPLES,
   ...INVESTIGATION_EXAMPLES,
   inspect_byte_entropy: { path: "/artifacts/firmware.bin" },
+  correlate_module_observations: { session_id: "sess-1" },
   goto_address: { address: "0x1000" },
   procedure_address: { procedure: "main" },
   procedure_assembly: { procedure: "main" },

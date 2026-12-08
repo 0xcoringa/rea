@@ -7,6 +7,7 @@ import {
   annotateModuleLocationInputSchema,
   assessInvestigationInputSchema,
   closeInvestigationProjectInputSchema,
+  correlateModuleObservationsInputSchema,
   exportInvestigationProjectInputSchema,
   importInvestigationProjectInputSchema,
   listPortableAnnotationsInputSchema,
@@ -117,6 +118,31 @@ export const createKnowledgeToolBindings = (
       },
     );
   },
+  correlate_module_observations: async (rawInput: unknown) => {
+    const input = correlateModuleObservationsInputSchema.parse(rawInput ?? {});
+    return manager.correlateModuleObservationsForConnection(connectionRef, {
+      ...(input.module_sha256 === undefined
+        ? {}
+        : { module_sha256: input.module_sha256 }),
+      ...(input.session_id === undefined
+        ? {}
+        : { session_id: input.session_id }),
+      ...(input.instance_id === undefined
+        ? {}
+        : { instance_id: input.instance_id }),
+      ...(input.evidence_id === undefined
+        ? {}
+        : { evidence_id: input.evidence_id }),
+      ...(input.status === undefined ? {} : { status: input.status }),
+      ...(input.pid === undefined ? {} : { pid: input.pid }),
+      ...(input.target_sha256 === undefined
+        ? {}
+        : { target_sha256: input.target_sha256 }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.detail === undefined ? {} : { detail: input.detail }),
+      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+    });
+  },
   export_investigation_project: async (rawInput: unknown) => {
     const input = exportInvestigationProjectInputSchema.parse(rawInput ?? {});
     return manager.exportArchiveForConnection(
@@ -178,6 +204,11 @@ export const createKnowledgeServiceBindings = ({
     query_investigation_graph: {
       admission: "application",
       value: (input) => asJsonResult(bindings.query_investigation_graph(input)),
+    },
+    correlate_module_observations: {
+      admission: "application",
+      value: (input) =>
+        asJsonResult(bindings.correlate_module_observations(input)),
     },
     export_investigation_project: {
       admission: "application",

@@ -204,6 +204,73 @@ const registerQueryGraphCommand = (cli: CliInstance, logger: Logger): void => {
   );
 };
 
+const registerCorrelateObservationsCommand = (
+  cli: CliInstance,
+  logger: Logger,
+): void => {
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(KNOWLEDGE_TOOL_CONTRACTS, "correlate_module_observations"),
+    {
+      description:
+        "Correlate dynamic Evidence observations with static ModuleIdentities and runtime ModuleInstances",
+      jsonText: ["cursor"],
+      fields: {
+        module_sha256: {
+          name: "module",
+          description: "Filter by static module SHA-256.",
+        },
+        session_id: { description: "Filter by knowledge session ID." },
+        instance_id: { description: "Filter by ModuleInstance ID." },
+        evidence_id: { description: "Target a single Evidence ID." },
+        status: {
+          description:
+            "Filter by correlation status: confirmed, probable, ambiguous, or unresolved.",
+        },
+        pid: { description: "Filter by process ID." },
+        target_sha256: {
+          description: "Optional project target SHA-256 scope filter.",
+        },
+        limit: { description: "Maximum correlations per page (1..200)." },
+        detail: {
+          description: "Projection detail level: summary or complete.",
+        },
+        cursor: { description: "Optional pagination cursor JSON." },
+      },
+      cliOptions: { db: dbOption },
+    },
+    (input, { cliOptions }) =>
+      withScopedProject(cliOptions.db, undefined, (manager, ref) => {
+        const res = manager.correlateModuleObservationsForConnection(ref, {
+          ...(input.module_sha256 === undefined
+            ? {}
+            : { module_sha256: input.module_sha256 }),
+          ...(input.session_id === undefined
+            ? {}
+            : { session_id: input.session_id }),
+          ...(input.instance_id === undefined
+            ? {}
+            : { instance_id: input.instance_id }),
+          ...(input.evidence_id === undefined
+            ? {}
+            : { evidence_id: input.evidence_id }),
+          ...(input.status === undefined ? {} : { status: input.status }),
+          ...(input.pid === undefined ? {} : { pid: input.pid }),
+          ...(input.target_sha256 === undefined
+            ? {}
+            : { target_sha256: input.target_sha256 }),
+          ...(input.limit === undefined ? {} : { limit: input.limit }),
+          ...(input.detail === undefined ? {} : { detail: input.detail }),
+          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        });
+        return res.ok
+          ? (res.value as unknown as JsonValue)
+          : cliError(res.error);
+      }),
+  );
+};
+
 const registerListAnnotationsCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -367,6 +434,7 @@ export const registerKnowledgeCommands = (
 ): void => {
   registerAssessCommand(cli, logger);
   registerQueryGraphCommand(cli, logger);
+  registerCorrelateObservationsCommand(cli, logger);
   registerListAnnotationsCommand(cli, logger);
   registerAnnotateCommand(cli, logger);
   registerArchiveCommands(cli, logger);

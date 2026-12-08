@@ -7,6 +7,7 @@ import {
   GRAPH_NODE_TYPES,
 } from "../domain/knowledge/knowledgeGraph.js";
 import { PORTABLE_ANNOTATION_KINDS } from "../domain/knowledge/portableAnnotation.js";
+import { correlationStatusSchema } from "../domain/knowledge/staticDynamicCorrelation.js";
 import { knowledgeOutputSchemas } from "./knowledgeOutputSchemas.js";
 import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
 import { examplesFor } from "./toolContractHelpers.js";
@@ -61,6 +62,42 @@ export const queryInvestigationGraphInputSchema = z.strictObject({
   edge_offset: z.int().nonnegative().exactOptional(),
   cursor: graphQueryCursorSchema.exactOptional(),
 });
+
+export const correlationCursorSchema = z.strictObject({
+  query_fingerprint: digestSchema,
+  graph_revision: z.int().nonnegative(),
+  offset: z.int().nonnegative(),
+  snapshot_fingerprint: digestSchema,
+});
+
+export const correlateModuleObservationsInputSchema = z
+  .strictObject({
+    module_sha256: digestSchema.exactOptional(),
+    session_id: z.string().min(1).exactOptional(),
+    instance_id: prefixedDigestSchema("modinst").exactOptional(),
+    evidence_id: prefixedDigestSchema("ev").exactOptional(),
+    status: correlationStatusSchema.exactOptional(),
+    pid: z.int().positive().exactOptional(),
+    target_sha256: digestSchema.exactOptional(),
+    limit: z.int().min(1).max(200).exactOptional(),
+    detail: z.enum(["summary", "complete"]).exactOptional(),
+    cursor: correlationCursorSchema.exactOptional(),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.module_sha256 === undefined &&
+      value.session_id === undefined &&
+      value.instance_id === undefined &&
+      value.evidence_id === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: [],
+        message:
+          "At least one selector (module_sha256, session_id, instance_id, or evidence_id) is required; global scans are not permitted.",
+      });
+    }
+  });
 
 export const exportInvestigationProjectInputSchema = z.strictObject({
   exported_at_utc: z.string().min(1).exactOptional(),
@@ -143,6 +180,12 @@ export const KNOWLEDGE_TOOL_CONTRACTS = [
     evidenceEffects,
     "Query the budgeted Knowledge Graph projection (nodes, edges, and graph_revision) for the active investigation project.",
     queryInvestigationGraphInputSchema,
+  ),
+  cliKnowledgeContract(
+    "correlate_module_observations",
+    evidenceEffects,
+    "Deterministically correlate dynamic Evidence observations with static ModuleIdentities and runtime ModuleInstances (read-only, ASLR-aware).",
+    correlateModuleObservationsInputSchema,
   ),
   cliKnowledgeContract(
     "export_investigation_project",

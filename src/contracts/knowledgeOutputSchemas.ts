@@ -1,5 +1,14 @@
 import { z } from "zod";
+import { digestSchema } from "../domain/digests.js";
+import { staticDynamicCorrelationSchema } from "../domain/knowledge/staticDynamicCorrelation.js";
 import { lifecycleResultOf } from "./toolOutputSchemaPrimitives.js";
+
+const correlationCursorOutputSchema = z.strictObject({
+  query_fingerprint: digestSchema,
+  graph_revision: z.int().nonnegative(),
+  offset: z.int().nonnegative(),
+  snapshot_fingerprint: digestSchema,
+});
 
 export const knowledgeOutputSchemas = {
   open_investigation_project: lifecycleResultOf(
@@ -32,6 +41,30 @@ export const knowledgeOutputSchemas = {
       graph_revision: z.int().nonnegative(),
       nodes: z.array(z.looseObject({})),
       edges: z.array(z.looseObject({})),
+    }),
+  ),
+  correlate_module_observations: lifecycleResultOf(
+    z.object({
+      correlations: z.array(staticDynamicCorrelationSchema),
+      counts_by_status: z.strictObject({
+        confirmed: z.int().nonnegative(),
+        probable: z.int().nonnegative(),
+        ambiguous: z.int().nonnegative(),
+        unresolved: z.int().nonnegative(),
+      }),
+      total_correlations: z.int().nonnegative(),
+      examined_evidence_count: z.int().nonnegative(),
+      examined_instance_count: z.int().nonnegative(),
+      truncated_by_scan_limit: z.boolean(),
+      scan_limit_note: z.string().exactOptional(),
+      graph_revision: z.int().nonnegative(),
+      query_fingerprint: digestSchema,
+      snapshot_fingerprint: digestSchema,
+      offset: z.int().nonnegative(),
+      next_cursor: correlationCursorOutputSchema.nullable(),
+      budget_bytes: z.int().positive(),
+      serialized_bytes: z.int().nonnegative(),
+      budget_exceeded: z.boolean(),
     }),
   ),
   export_investigation_project: lifecycleResultOf(

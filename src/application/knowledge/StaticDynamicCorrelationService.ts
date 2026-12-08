@@ -76,7 +76,7 @@ const OP_NAME = "correlate_module_observations";
 
 const inputError = (
   path: readonly (string | number)[],
-  reason: "missing_required" | "invalid_value",
+  reason: "missing_argument" | "invalid_value",
   message: string,
 ): AnalysisInputError =>
   new AnalysisInputError(OP_NAME, undefined, [{ path, reason, message }]);
@@ -345,7 +345,7 @@ const collectEvidenceAndInstances = (
     return err(
       inputError(
         [],
-        "missing_required",
+        "missing_argument",
         "At least one selector (module_sha256, session_id, instance_id, or evidence_id) is required.",
       ),
     );
@@ -460,7 +460,7 @@ export const correlateModuleObservations = (
     return err(
       inputError(
         [],
-        "missing_required",
+        "missing_argument",
         "At least one selector (module_sha256, session_id, instance_id, or evidence_id) is required; global scans are not permitted.",
       ),
     );
@@ -509,7 +509,9 @@ export const correlateModuleObservations = (
 
   const metaRes = store.projectMeta();
   if (!metaRes.ok) return metaRes;
-  const graphRevision = metaRes.value.graph_revision ?? 0;
+  const graphRes = store.queryGraph({ node_offset: 0, edge_offset: 0 });
+  if (!graphRes.ok) return graphRes;
+  const graphRevision = graphRes.value.graph_revision ?? 0;
   const queryFingerprint = computeQueryFingerprint(
     metaRes.value.project_id,
     query,

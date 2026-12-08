@@ -104,11 +104,13 @@ const makeFakeStore = (
   return {
     projectMeta: () =>
       ok({
-        project_format: 1,
-        project_id: projectId,
-        created_at_utc: "2026-12-07T00:00:00Z",
         schema_version: 1,
-        graph_revision: 1,
+        project_id: projectId,
+        created_at_monotonic_ms: 0,
+        created_at_utc: "2026-12-07T00:00:00Z",
+        primary_target_sha256: null,
+        rea_package_version: "7.0.0",
+        notes: null,
       } satisfies ProjectMeta),
     close: () => ok(undefined),
     startSession: (s) => {
@@ -156,7 +158,14 @@ const makeFakeStore = (
     appendAnnotationRevision: notUsed,
     getAnnotation: notUsed,
     listAnnotations: notUsed,
-    queryGraph: notUsed,
+    queryGraph: () =>
+      ok({
+        nodes: [],
+        edges: [],
+        total_nodes: 0,
+        total_edges: 0,
+        graph_revision: 1,
+      }),
     exportArchive: notUsed,
     importArchive: notUsed,
     lookupStaticCache: notUsed,

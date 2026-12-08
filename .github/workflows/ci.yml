@@ -972,6 +972,62 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  package-e2e-darwin-arm64:
+    name: Native package baseline (darwin arm64)
+    needs: [changes, static, build, windows-native-build, apple-artifacts]
+    if: >-
+      ${{ !cancelled() &&
+      needs.changes.result == 'success' &&
+      needs.static.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.windows-native-build.result == 'success' &&
+      (needs.apple-artifacts.result == 'success' || needs.apple-artifacts.result == 'skipped') &&
+      needs.changes.outputs.runtime == 'true' &&
+      needs.changes.outputs.package == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      NODE_OPTIONS: "--max-old-space-size=1024"
+      UV_THREADPOOL_SIZE: "2"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Cache npm package downloads
+        id: npm-cache
+        uses: ./.github/actions/npm-cache
+        with:
+          save: true
+      - name: Verify native runtime identity
+        env:
+          EXPECTED_CI_PLATFORM: darwin
+          EXPECTED_CI_ARCHITECTURE: arm64
+        run: >-
+          node -e "const assert = require('node:assert/strict');
+          assert.equal(process.platform, process.env.EXPECTED_CI_PLATFORM);
+          assert.equal(process.arch, process.env.EXPECTED_CI_ARCHITECTURE);
+          console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version }));"
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rea-build-cache
+          path: .turbo/cache/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-native-controls
+          path: native/windows/build/
+      - run: npm run verify:windows-native:artifact
+      - name: Verify NativeAOT diagnostic applicability on this host
+        run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
+      - run: npm run verify:package
+        env:
+          npm_config_cache: ${{ steps.npm-cache.outputs.path }}
+      - name: Verify real Node Inspector discovery and observation
+        timeout-minutes: 10
+        run: npm run verify:inspector
+
   apple-artifacts:
     name: Real Apple artifact CLI/MCP E2E
     needs: [changes, static, build]
@@ -1458,6 +1514,7 @@ jobs:
         conformance-fixtures,
         windows-native-build,
         package-e2e,
+        package-e2e-darwin-arm64,
         apple-artifacts,
         reconstruction-readiness,
         windows-curated,

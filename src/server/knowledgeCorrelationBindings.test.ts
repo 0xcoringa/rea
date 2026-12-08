@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 import { KnowledgeClientSessionManager } from "../application/knowledge/KnowledgeClientSessionManager.js";
+import { correlateModuleObservationsInputSchema } from "../contracts/knowledgeToolContracts.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import {
   createModuleInstance,
@@ -179,11 +181,9 @@ const makeFakeStore = (
   };
 };
 
-type CorrelateToolInput = Parameters<
-  NonNullable<
-    NonNullable<ContractToolBindings["correlate_module_observations"]>["value"]
-  >
->[0];
+type CorrelateToolInput = z.input<
+  typeof correlateModuleObservationsInputSchema
+>;
 
 const callCorrelate = (
   bindings: ContractToolBindings,

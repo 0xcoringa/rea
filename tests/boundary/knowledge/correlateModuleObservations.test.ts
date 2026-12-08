@@ -2,13 +2,17 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
+import type { z } from "zod";
 import { correlateModuleObservations } from "../../../src/application/knowledge/StaticDynamicCorrelationService.js";
 import { CLI_COMMAND_REGISTRATIONS } from "../../../src/cli/cliCommandRegistrations.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import * as knowledgeCommandsModule from "../../../src/cli/knowledgeCommands.js";
 import { createKnowledgeClientSessionManager } from "../../../src/composition/knowledgeProject.js";
 import { knowledgeOutputSchemas } from "../../../src/contracts/knowledgeOutputSchemas.js";
-import { KNOWLEDGE_TOOL_CONTRACTS } from "../../../src/contracts/knowledgeToolContracts.js";
+import {
+  correlateModuleObservationsInputSchema,
+  KNOWLEDGE_TOOL_CONTRACTS,
+} from "../../../src/contracts/knowledgeToolContracts.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -145,11 +149,9 @@ const snapshotSqliteCounts = (dbPath: string) => {
   }
 };
 
-type CorrelateToolInput = Parameters<
-  NonNullable<
-    NonNullable<ContractToolBindings["correlate_module_observations"]>["value"]
-  >
->[0];
+type CorrelateToolInput = z.input<
+  typeof correlateModuleObservationsInputSchema
+>;
 
 const callCorrelate = (
   bindings: ContractToolBindings,

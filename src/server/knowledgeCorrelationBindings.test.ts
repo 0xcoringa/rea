@@ -179,7 +179,14 @@ const makeFakeStore = (
   };
 };
 
-const callCorrelate = (bindings: ContractToolBindings, input: unknown) => {
+type CorrelateToolInput = Parameters<
+  NonNullable<ContractToolBindings["correlate_module_observations"]>["value"]
+>[0];
+
+const callCorrelate = (
+  bindings: ContractToolBindings,
+  input: CorrelateToolInput,
+) => {
   const binding = bindings.correlate_module_observations;
   if (binding?.value === undefined) {
     throw new Error("correlate_module_observations value binding missing");

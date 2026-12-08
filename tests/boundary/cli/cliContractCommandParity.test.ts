@@ -386,6 +386,7 @@ const ARGV_SATISFYING_RULES: Readonly<
   "assess-investigation": { target: "a".repeat(64) },
   "list-portable-annotations": { module: "a".repeat(64) },
   "annotate-module-location": { module: "a".repeat(64) },
+  "correlate-module-observations": { sessionId: "sess-1" },
   "import-investigation-project": { input: '{"project_format":1}' },
   // The handler selects the local device when the caller selects none.
   "list-frida-processes": { deviceId: "local" },

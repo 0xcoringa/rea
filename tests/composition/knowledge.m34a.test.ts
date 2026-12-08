@@ -26,6 +26,7 @@ it("registers KNOWLEDGE_TOOL_CONTRACTS (including assess_investigation) in TOOL_
     "annotate_module_location",
     "list_portable_annotations",
     "query_investigation_graph",
+    "correlate_module_observations",
     "export_investigation_project",
     "import_investigation_project",
     "assess_investigation",

@@ -146,7 +146,9 @@ const snapshotSqliteCounts = (dbPath: string) => {
 };
 
 type CorrelateToolInput = Parameters<
-  NonNullable<ContractToolBindings["correlate_module_observations"]>["value"]
+  NonNullable<
+    NonNullable<ContractToolBindings["correlate_module_observations"]>["value"]
+  >
 >[0];
 
 const callCorrelate = (

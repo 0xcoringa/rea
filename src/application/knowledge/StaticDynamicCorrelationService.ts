@@ -3,9 +3,12 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  sessionSettingConstraint,
 } from "../../domain/analysisErrorCore.js";
+import { analysisSettingLimit } from "../../domain/analysisSettingDefinitions.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import type { Evidence } from "../../domain/evidence.js";
+import { ellipsisExcerpt } from "../../domain/excerpt.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { jsonValueByteLength } from "../../domain/jsonValueByteLength.js";
 import type {
@@ -403,10 +406,7 @@ const toSummaryCorrelation = (
   item: StaticDynamicCorrelation,
 ): StaticDynamicCorrelation => ({
   ...item,
-  explanation:
-    item.explanation.length > 140
-      ? `${item.explanation.slice(0, 137)}...`
-      : item.explanation,
+  explanation: ellipsisExcerpt(item.explanation, 140),
 });
 
 const measureEnvelopeBytes = (
@@ -431,8 +431,9 @@ const measureEnvelopeBytes = (
 const buildBudgetExceededError = (
   budgetBytes: number,
   requiredBytes: number,
+  source: "default" | "request",
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
+  sessionSettingConstraint(
     OP_NAME,
     "capacity",
     `Minimum correlation response (${requiredBytes} bytes) exceeds delivery.agent_result_budget_bytes (${budgetBytes} bytes).`,
@@ -444,7 +445,11 @@ const buildBudgetExceededError = (
     {
       remediationAction:
         "Increase delivery.agent_result_budget_bytes via update_analysis_settings or request fewer fields/items.",
-      retryable: false,
+      limit: analysisSettingLimit(
+        "delivery.agent_result_budget_bytes",
+        budgetBytes,
+        source,
+      ),
     },
   );
 
@@ -663,13 +668,14 @@ export const correlateModuleObservations = (
     budget_exceeded: false as const,
   };
 
+  const budgetSource = query.budgetBytes !== undefined ? "request" : "default";
   const emptyBytes = measureEnvelopeBytes({
     ...baseEnvelope,
     correlations: [],
     next_cursor: null,
   });
   if (emptyBytes > budgetBytes) {
-    return err(buildBudgetExceededError(budgetBytes, emptyBytes));
+    return err(buildBudgetExceededError(budgetBytes, emptyBytes, budgetSource));
   }
 
   const packed: StaticDynamicCorrelation[] = [];
@@ -706,7 +712,9 @@ export const correlateModuleObservations = (
         packed.push(minimalItem);
         continue;
       }
-      return err(buildBudgetExceededError(budgetBytes, minimalBytes));
+      return err(
+        buildBudgetExceededError(budgetBytes, minimalBytes, budgetSource),
+      );
     }
     break;
   }

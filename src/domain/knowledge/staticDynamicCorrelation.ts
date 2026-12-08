@@ -63,9 +63,6 @@ export const DYNAMIC_MODULE_IDENTITY_STATUSES = [
   "unknown",
 ] as const;
 
-export type DynamicModuleIdentityStatus =
-  (typeof DYNAMIC_MODULE_IDENTITY_STATUSES)[number];
-
 export const dynamicProvenanceModuleSchema = z.strictObject({
   name: z.string().min(1).exactOptional(),
   path: z.string().min(1).exactOptional(),

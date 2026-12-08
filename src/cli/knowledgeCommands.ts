@@ -269,13 +269,18 @@ const registerAnnotateCommand = (cli: CliInstance, logger: Logger): void => {
       },
       cliOptions: { db: dbOption },
     },
-    (input, { cliOptions }) =>
-      withScopedProject(cliOptions.db, undefined, (manager, ref) => {
+    (input, { cliOptions, parsed }) => {
+      if (parsed === undefined) {
+        throw new Error(
+          "annotate_module_location expected parsed contract input",
+        );
+      }
+      return withScopedProject(cliOptions.db, undefined, (manager, ref) => {
         const res = manager.annotateForConnection(ref, {
           module_sha256: input.module_sha256,
           rva: input.rva,
           kind: input.kind,
-          payload: input.payload,
+          payload: parsed.payload,
           source_evidence_ids: input.source_evidence_ids,
           ...(input.existing_annotation_id === undefined
             ? {}
@@ -285,7 +290,8 @@ const registerAnnotateCommand = (cli: CliInstance, logger: Logger): void => {
         return res.ok
           ? (res.value as unknown as JsonValue)
           : cliError(res.error);
-      }),
+      });
+    },
   );
 };
 

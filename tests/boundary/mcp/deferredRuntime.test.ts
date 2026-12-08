@@ -220,7 +220,7 @@ it.each([
       materialized.tools.find(({ name }) => name === "inspect_sqlite_database"),
     ).toBeUndefined();
     const found = await call("discover_tools", {
-      query: "sqlite snapshot",
+      query: "rowid",
       limit: 1,
     });
     expect(found.structuredContent).toMatchObject({

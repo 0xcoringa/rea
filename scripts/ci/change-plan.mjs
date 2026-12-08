@@ -490,8 +490,8 @@ export function planChanges(request, repository) {
       ? [
           linux,
           { os: "ubuntu-24.04-arm", platform: "linux", architecture: "arm64" },
-          // darwin/arm64 runs in package-e2e-darwin-arm64 after apple-artifacts
-          // to avoid competing for the same macos-15 runner pool.
+          // darwin/arm64 runs in apple-artifacts on the same macos-15 runner
+          // to avoid competing for a second macos-15 runner acquisition.
           ...intel,
         ]
       : [linux],

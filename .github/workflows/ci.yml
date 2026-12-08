@@ -79,6 +79,7 @@ jobs:
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
            steps.plan.outputs.apple == 'true' ||
+           (steps.plan.outputs.runtime == 'true' && steps.plan.outputs.package == 'true') ||
            steps.plan.outputs.browser == 'true' ||
            steps.plan.outputs.binary_layout == 'true' ||
            steps.plan.outputs.evm == 'true' ||
@@ -972,23 +973,25 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  package-e2e-darwin-arm64:
-    name: Native package baseline (darwin arm64)
-    needs: [changes, static, build, windows-native-build, apple-artifacts]
+  apple-artifacts:
+    name: Real Apple artifact CLI/MCP E2E & darwin arm64 package baseline
+    needs: [changes, static, build, windows-native-build]
     if: >-
       ${{ !cancelled() &&
       needs.changes.result == 'success' &&
       needs.static.result == 'success' &&
       needs.build.result == 'success' &&
-      needs.windows-native-build.result == 'success' &&
-      (needs.apple-artifacts.result == 'success' || needs.apple-artifacts.result == 'skipped') &&
-      needs.changes.outputs.runtime == 'true' &&
-      needs.changes.outputs.package == 'true' }}
+      (needs.changes.outputs.apple == 'true' ||
+        (needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true')) &&
+      ((needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true' &&
+          needs.windows-native-build.result == 'success') ||
+        (!(needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true') &&
+          (needs.windows-native-build.result == 'success' ||
+            needs.windows-native-build.result == 'skipped'))) }}
     runs-on: macos-15
-    timeout-minutes: 20
-    env:
-      NODE_OPTIONS: "--max-old-space-size=1024"
-      UV_THREADPOOL_SIZE: "2"
+    # Passing Apple runs took 17-23 minutes and darwin/arm64 package baseline
+    # adds ~10-14 minutes sequentially on the same macos-15 runner.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -999,59 +1002,14 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
-          save: true
-      - name: Verify native runtime identity
-        env:
-          EXPECTED_CI_PLATFORM: darwin
-          EXPECTED_CI_ARCHITECTURE: arm64
-        run: >-
-          node -e "const assert = require('node:assert/strict');
-          assert.equal(process.platform, process.env.EXPECTED_CI_PLATFORM);
-          assert.equal(process.arch, process.env.EXPECTED_CI_ARCHITECTURE);
-          console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version }));"
-      - run: npm ci
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rea-build-cache
-          path: .turbo/cache/
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-native-controls
-          path: native/windows/build/
-      - run: npm run verify:windows-native:artifact
-      - name: Verify NativeAOT diagnostic applicability on this host
-        run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
-      - run: npm run verify:package
-        env:
-          npm_config_cache: ${{ steps.npm-cache.outputs.path }}
-      - name: Verify real Node Inspector discovery and observation
-        timeout-minutes: 10
-        run: npm run verify:inspector
-
-  apple-artifacts:
-    name: Real Apple artifact CLI/MCP E2E
-    needs: [changes, static, build]
-    if: needs.changes.outputs.apple == 'true'
-    runs-on: macos-15
-    # Passing runs took 10-15 minutes on macOS runners of varying speed before
-    # the discovered macOS-gated tests added about 7.5 minutes; a 15-minute
-    # budget cancelled about a third of runs. Keep a hang bounded.
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          package-manager-cache: false
-          node-version-file: .nvmrc
-      - name: Cache npm package downloads
-        id: npm-cache
-        uses: ./.github/actions/npm-cache
+          save: "${{ needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true' }}"
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-build-cache
           path: .turbo/cache/
       - name: Verify Apple artifact formats and metadata
+        if: needs.changes.outputs.apple == 'true'
         env:
           REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
         run: |
@@ -1064,6 +1022,7 @@ jobs:
           node scripts/verify/apple/interface-builder.mjs
       # Tests gated to macOS run in the next step; these need macOS without a gate.
       - name: Run native Apple, iNES, and process boundary regressions
+        if: needs.changes.outputs.apple == 'true'
         run: >-
           npm run test:focused --
           tests/acceptance/inesContainer.test.ts
@@ -1081,9 +1040,43 @@ jobs:
       # Linux lanes skip every test gated to macOS, so this lane discovers and
       # runs all of them rather than a hand-picked list.
       - name: Run every macOS-gated test
+        if: needs.changes.outputs.apple == 'true'
         run: |
           tests="$(node scripts/ci/darwin-gated-tests.mjs)"
           npm run test:focused -- $tests
+      - name: Verify native runtime identity
+        if: needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true'
+        env:
+          EXPECTED_CI_PLATFORM: darwin
+          EXPECTED_CI_ARCHITECTURE: arm64
+        run: >-
+          node -e "const assert = require('node:assert/strict');
+          assert.equal(process.platform, process.env.EXPECTED_CI_PLATFORM);
+          assert.equal(process.arch, process.env.EXPECTED_CI_ARCHITECTURE);
+          console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version }));"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true'
+        with:
+          name: windows-native-controls
+          path: native/windows/build/
+      - if: needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true'
+        run: npm run verify:windows-native:artifact
+      - name: Verify NativeAOT diagnostic applicability on this host
+        if: needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true'
+        run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
+      - if: needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true'
+        run: npm run verify:package
+        env:
+          npm_config_cache: ${{ steps.npm-cache.outputs.path }}
+          NODE_OPTIONS: "--max-old-space-size=1024"
+          UV_THREADPOOL_SIZE: "2"
+      - name: Verify real Node Inspector discovery and observation
+        if: needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true'
+        timeout-minutes: 10
+        env:
+          NODE_OPTIONS: "--max-old-space-size=1024"
+          UV_THREADPOOL_SIZE: "2"
+        run: npm run verify:inspector
 
   reconstruction-readiness:
     name: Reconstruction readiness
@@ -1514,7 +1507,6 @@ jobs:
         conformance-fixtures,
         windows-native-build,
         package-e2e,
-        package-e2e-darwin-arm64,
         apple-artifacts,
         reconstruction-readiness,
         windows-curated,

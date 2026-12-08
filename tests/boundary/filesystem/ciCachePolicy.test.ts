@@ -810,14 +810,16 @@ it("replaces Windows cross-build artifacts on retries under their consumer names
     },
   ]);
   const names = new Set(uploads.map((upload) => upload?.name));
-  for (const job of ["package-e2e", "windows-curated"]) {
+  for (const job of ["package-e2e", "apple-artifacts", "windows-curated"]) {
     const downloads = jobs?.[job]?.steps?.filter(
       (step) =>
         step.uses?.startsWith("actions/download-artifact@") &&
         names.has(step.with?.name),
     );
     expect(downloads?.map((step) => step.with?.name).sort()).toEqual(
-      job === "package-e2e" ? ["windows-native-controls"] : [...names].sort(),
+      job === "windows-curated"
+        ? [...names].sort()
+        : ["windows-native-controls"],
     );
   }
 });
@@ -840,6 +842,11 @@ it("publishes each hosted npm download cache from one writer", async () => {
       file: "ci.yml",
       job: "package-e2e",
       save: "${{ matrix.os != 'ubuntu-latest' }}",
+    },
+    {
+      file: "ci.yml",
+      job: "apple-artifacts",
+      save: "${{ needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true' }}",
     },
     {
       file: "ci.yml",

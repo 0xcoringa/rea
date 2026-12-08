@@ -1196,7 +1196,6 @@ it("retains native Inspector verification on every documented package host", asy
     include: [
       { os: "ubuntu-latest", platform: "linux", architecture: "x64" },
       { os: "ubuntu-24.04-arm", platform: "linux", architecture: "arm64" },
-      { os: "macos-15", platform: "darwin", architecture: "arm64" },
       { os: "macos-15-intel", platform: "darwin", architecture: "x64" },
     ],
   });
@@ -2400,7 +2399,7 @@ it("keeps macOS x64 package verification only for full qualification", async () 
     matrix.parse((await classify(directory, base, head, event, full)).matrix)
       .include;
   const pullRequest = await hosts("pull_request", false);
-  expect(pullRequest).toHaveLength(3);
+  expect(pullRequest).toHaveLength(2);
   expect(pullRequest).not.toContainEqual(INTEL_HOST);
   expect(await hosts("pull_request", true)).toContainEqual(INTEL_HOST);
   expect(await hosts("push", false)).not.toContainEqual(INTEL_HOST);
@@ -2457,22 +2456,46 @@ it("runs the browser request journey in the real browser lane", async () => {
 });
 
 it("owns every explicit native-host test path with the lane that runs it", async () => {
+  const workflowStepRuns = z.object({
+    jobs: z.record(
+      z.string(),
+      z.object({
+        steps: z
+          .array(
+            z.object({
+              if: z.string().optional(),
+              run: z.string().optional(),
+            }),
+          )
+          .optional(),
+      }),
+    ),
+  });
   const { CI_LANES } = await loadScopes();
-  const ci = stepRuns.parse(await workflowFile("ci.yml"));
-  const listed = (job: string) =>
+  const ci = workflowStepRuns.parse(await workflowFile("ci.yml"));
+  const listed = (job: string, stepIf?: string) =>
     (ci.jobs[job]?.steps ?? [])
+      .filter((step) => stepIf === undefined || step.if === stepIf)
       .flatMap((step) => step.run?.split(/\s+/) ?? [])
       .filter((token) => token.endsWith(".test.ts"));
-  const unowned = (job: string, scope: string) =>
-    listed(job).filter(
+  const unowned = (job: string, scope: string, stepIf?: string) =>
+    listed(job, stepIf).filter(
       (path) =>
         !(CI_LANES[scope]?.paths ?? []).some((pattern) =>
           matchesGlob(path, pattern),
         ),
     );
-  expect(listed("apple-artifacts").length).toBeGreaterThan(0);
+  expect(
+    listed("apple-artifacts", "needs.changes.outputs.apple == 'true'").length,
+  ).toBeGreaterThan(0);
   expect(listed("windows-curated").length).toBeGreaterThan(0);
-  expect(unowned("apple-artifacts", "apple")).toEqual([]);
+  expect(
+    unowned(
+      "apple-artifacts",
+      "apple",
+      "needs.changes.outputs.apple == 'true'",
+    ),
+  ).toEqual([]);
   expect(unowned("windows-curated", "package")).toEqual([]);
 });
 
@@ -2551,7 +2574,6 @@ it.each([
     include: [
       { os: "ubuntu-latest", platform: "linux", architecture: "x64" },
       { os: "ubuntu-24.04-arm", platform: "linux", architecture: "arm64" },
-      { os: "macos-15", platform: "darwin", architecture: "arm64" },
     ],
   });
 });

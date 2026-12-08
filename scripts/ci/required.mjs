@@ -70,6 +70,8 @@ if (!warm)
       ...((testMode === "selected" && CI_LANES[scope].selectedTests) ||
         CI_LANES[scope].required[outputs.tier]),
     );
+if (!warm && outputs.runtime === "true" && outputs.package === "true")
+  required.push("apple-artifacts");
 const matrix = testShardJob(
   process.env.GITHUB_EVENT_NAME,
   outputs.tier,

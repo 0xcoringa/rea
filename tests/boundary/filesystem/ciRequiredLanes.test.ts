@@ -510,7 +510,13 @@ it("holds broad PR shards and native checks behind static validation", async () 
     expect(job.needs, `${name} must wait for static validation`).toContain(
       "static",
     );
-    expect(job.if).not.toMatch(/always\(|cancelled\(/u);
+    if (name === "apple-artifacts") {
+      expect(job.if).toContain("!cancelled()");
+      expect(job.if).toContain("needs.static.result == 'success'");
+      expect(job.if).not.toMatch(/always\(/u);
+    } else {
+      expect(job.if).not.toMatch(/always\(|cancelled\(/u);
+    }
   }
   expect(jobs["test-shard"]?.needs).not.toContain("static");
   const stepRuns = z.array(z.object({ run: z.string().optional() }));
@@ -681,29 +687,42 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     uses: z.string().optional(),
     with: z.object({ name: z.string().optional() }).optional(),
   });
-  const cacheConsumers = z
-    .array(
-      z.object({
-        if: z.string().optional(),
-        with: z
-          .object({ build_cache_artifact: z.string().optional() })
-          .optional(),
-        steps: z.array(downloadStep).optional(),
-      }),
-    )
-    .parse(Object.values(jobs))
-    .filter(
-      (job) =>
-        job.with?.build_cache_artifact === "rea-build-cache" ||
-        job.steps?.some(
-          (step) =>
-            step.uses?.startsWith("actions/download-artifact@") &&
-            step.with?.name === "rea-build-cache",
-        ),
-    );
-  const cacheConditions = cacheConsumers.map((job) =>
-    z.string().parse(job.if).replace("needs.changes.", "steps.plan."),
+  const cacheConsumers = Object.entries(
+    z
+      .record(
+        z.string(),
+        z.object({
+          if: z.string().optional(),
+          with: z
+            .object({ build_cache_artifact: z.string().optional() })
+            .optional(),
+          steps: z.array(downloadStep).optional(),
+        }),
+      )
+      .parse(jobs),
+  ).filter(
+    ([, job]) =>
+      job.with?.build_cache_artifact === "rea-build-cache" ||
+      job.steps?.some(
+        (step) =>
+          step.uses?.startsWith("actions/download-artifact@") &&
+          step.with?.name === "rea-build-cache",
+      ),
   );
+  const cacheConditions = cacheConsumers.flatMap(([name, job]) => {
+    const raw = z.string().parse(job.if);
+    if (name === "apple-artifacts") {
+      expect(raw).toContain("needs.changes.outputs.apple == 'true'");
+      expect(raw).toContain(
+        "needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true'",
+      );
+      return [
+        "steps.plan.outputs.apple == 'true'",
+        "(steps.plan.outputs.runtime == 'true' && steps.plan.outputs.package == 'true')",
+      ];
+    }
+    return [raw.replace("needs.changes.", "steps.plan.")];
+  });
   expect(cacheOutput.startsWith("${{ ") && cacheOutput.endsWith(" }}")).toBe(
     true,
   );
@@ -1441,4 +1460,228 @@ it("wires changed-file typed lint into fast Static checks", async () => {
   expect(typedLintStep?.if).toContain(
     "needs.changes.outputs.typed_lint_files != '[]'",
   );
+});
+
+it("unifies Apple and darwin/arm64 package baseline in apple-artifacts without weakening CI required", async () => {
+  const ci = await workflow();
+  const appleJob = z
+    .object({
+      needs: z.array(z.string()),
+      if: z.string(),
+      "runs-on": z.string(),
+      "timeout-minutes": z.number(),
+      steps: z.array(
+        z
+          .object({
+            name: z.string().optional(),
+            if: z.string().optional(),
+            run: z.string().optional(),
+          })
+          .passthrough(),
+      ),
+    })
+    .parse(ci.jobs["apple-artifacts"]);
+  expect(appleJob["runs-on"]).toBe("macos-15");
+  expect(appleJob["timeout-minutes"]).toBe(50);
+  expect(appleJob.needs).toEqual([
+    "changes",
+    "static",
+    "build",
+    "windows-native-build",
+  ]);
+  expect(ci.jobs.required.needs).toContain("apple-artifacts");
+  expect(ci.jobs.required.needs).not.toContain("package-e2e-darwin-arm64");
+
+  const appleCondition = "needs.changes.outputs.apple == 'true'";
+  const packageCondition =
+    "needs.changes.outputs.runtime == 'true' && needs.changes.outputs.package == 'true'";
+  const appleStep = appleJob.steps.find(
+    (step) => step.name === "Verify Apple artifact formats and metadata",
+  );
+  const darwinGatedStep = appleJob.steps.find(
+    (step) => step.name === "Run every macOS-gated test",
+  );
+  const identityStep = appleJob.steps.find(
+    (step) => step.name === "Verify native runtime identity",
+  );
+  const packageStep = appleJob.steps.find(
+    (step) => step.run === "npm run verify:package",
+  );
+  const inspectorStep = appleJob.steps.find(
+    (step) => step.run === "npm run verify:inspector",
+  );
+  expect(appleStep?.if).toBe(appleCondition);
+  expect(darwinGatedStep?.if).toBe(appleCondition);
+  expect(identityStep?.if).toBe(packageCondition);
+  expect(packageStep?.if).toBe(packageCondition);
+  expect(inspectorStep?.if).toBe(packageCondition);
+
+  const evalJobIf = (
+    cancelled: boolean,
+    results: {
+      changes: string;
+      static: string;
+      build: string;
+      windows: string;
+    },
+    apple: string,
+    runtime: string,
+    pkg: string,
+  ) => {
+    const pkgSelected = runtime === "true" && pkg === "true";
+    return (
+      !cancelled &&
+      results.changes === "success" &&
+      results.static === "success" &&
+      results.build === "success" &&
+      (apple === "true" || pkgSelected) &&
+      ((pkgSelected && results.windows === "success") ||
+        (!pkgSelected &&
+          (results.windows === "success" || results.windows === "skipped")))
+    );
+  };
+  const allOk = {
+    changes: "success",
+    static: "success",
+    build: "success",
+    windows: "success",
+  };
+  // 1. All success + Apple + package -> runs both
+  expect(evalJobIf(false, allOk, "true", "true", "true")).toBe(true);
+  // 2. All success + Windows skipped + Apple-only -> runs Apple only
+  expect(
+    evalJobIf(
+      false,
+      { ...allOk, windows: "skipped" },
+      "true",
+      "false",
+      "false",
+    ),
+  ).toBe(true);
+  // 3. All success + package-only -> runs package only
+  expect(evalJobIf(false, allOk, "false", "true", "true")).toBe(true);
+  // 4. All success + no lane selected -> skipped
+  expect(evalJobIf(false, allOk, "false", "true", "false")).toBe(false);
+  expect(evalJobIf(false, allOk, "false", "false", "false")).toBe(false);
+  // 5. windows-native-build skipped + package selected -> does NOT run
+  expect(
+    evalJobIf(false, { ...allOk, windows: "skipped" }, "false", "true", "true"),
+  ).toBe(false);
+  expect(
+    evalJobIf(false, { ...allOk, windows: "skipped" }, "true", "true", "true"),
+  ).toBe(false);
+  // 6. Any prerequisite failure -> does NOT run
+  for (const key of ["changes", "static", "build", "windows"] as const) {
+    expect(
+      evalJobIf(false, { ...allOk, [key]: "failure" }, "true", "true", "true"),
+    ).toBe(false);
+  }
+  // 7. Any prerequisite cancelled -> does NOT run
+  for (const key of ["changes", "static", "build", "windows"] as const) {
+    expect(
+      evalJobIf(
+        false,
+        { ...allOk, [key]: "cancelled" },
+        "true",
+        "true",
+        "true",
+      ),
+    ).toBe(false);
+  }
+  // 8. Workflow cancelled -> does NOT run
+  expect(evalJobIf(true, allOk, "true", "true", "true")).toBe(false);
+
+  const needs = z.array(z.string()).parse(ci.jobs.required.needs);
+  const runGate = (
+    overrides: Record<string, string>,
+    appleResult: string,
+    tier: "fast" | "full" = "fast",
+  ) => {
+    const jobs: Record<
+      string,
+      { result: string; outputs?: Record<string, string> }
+    > = Object.fromEntries(needs.map((name) => [name, { result: "success" }]));
+    jobs.changes = {
+      result: "success",
+      outputs: {
+        ...Object.fromEntries(
+          [
+            "code",
+            "runtime",
+            "package",
+            "apple",
+            "fixtures",
+            "readiness",
+            "docs",
+            "workflows",
+            "python",
+            "packet_capture",
+            "signal_recording",
+            "reverse_tools",
+            "sqlite",
+            "browser",
+            "binary_layout",
+            "evm",
+            "apk_signature",
+            "javascript_recovery",
+            "recorded_crash",
+            "web_network",
+            "web_runtime",
+            "web_source_map",
+            "agentenv",
+            "nativeaot",
+            "ghidra_bridge",
+            "go_binary",
+            "android_metadata",
+            "website",
+          ].map((flag) => [flag, tier === "full" ? "true" : "false"]),
+        ),
+        tier,
+        test_mode: "full",
+        ...overrides,
+      },
+    };
+    jobs["apple-artifacts"] = { result: appleResult };
+    return executeWorkflowFixture(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL("../../../scripts/ci/required.mjs", import.meta.url),
+        ),
+      ],
+      {
+        env: {
+          ...workflowFixtureEnvironment(),
+          CI_JOBS: JSON.stringify(jobs),
+          CI_QUALIFICATION_DIRECTORY: "",
+        },
+      },
+    );
+  };
+
+  // full passes when apple-artifacts succeeds
+  await expect(runGate({}, "success", "full")).resolves.toMatchObject({
+    stderr: "",
+  });
+  // fast with package requires apple-artifacts (skipped/failure/cancelled must fail)
+  await expect(
+    runGate({ runtime: "true", package: "true", apple: "false" }, "success"),
+  ).resolves.toMatchObject({ stderr: "" });
+  for (const badResult of ["skipped", "failure", "cancelled"]) {
+    await expect(
+      runGate({ runtime: "true", package: "true", apple: "false" }, badResult),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("CI lanes did not pass: apple-artifacts"),
+    });
+  }
+  // failure or cancellation in apple-only lane fails gate
+  for (const badResult of ["failure", "cancelled"]) {
+    await expect(
+      runGate({ apple: "true", runtime: "false", package: "false" }, badResult),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("CI lanes did not pass: apple-artifacts"),
+    });
+  }
 });
